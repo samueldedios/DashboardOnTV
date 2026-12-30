@@ -8,3 +8,5 @@
 - **[AndroidX Media3](https://github.com/androidx/media)** (Apache-2.0): reproduce el video de las cámaras. Incluida en la app.
 - **[Kotlin](https://github.com/JetBrains/kotlin)** (Apache-2.0): biblioteca estándar incluida en la app.
 - **[androidtvremote2](https://github.com/tronikos/androidtvremote2)** (Apache-2.0): referencia del protocolo de control remoto. Solo se usa en las pruebas.
+
+El servidor de la carpeta `homeassistant/` usa **[Home Assistant](https://github.com/home-assistant/core)** (Apache-2.0), **[go2rtc](https://github.com/AlexxIT/go2rtc)** (MIT) y **[FFmpeg](https://ffmpeg.org/legal.html)** (LGPL-2.1 o GPL, según su compilación). Docker los descarga de sus autores; este repositorio no los incluye.

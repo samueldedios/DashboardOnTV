@@ -42,7 +42,7 @@ tap() {
 }
 api() { curl -sS --fail-with-body -H "X-Token: ${token:-}" "http://127.0.0.1:8787/api/$1" "${@:2}"; echo; }
 # Compara dos capturas en una zona: mueve, quieto.
-zona() { python3 "$tools/comparar_zona.py" "$dir/$2.png" "$dir/$3.png" "$1"; }
+zona() { python3 "$tools/comparar_zona.py" "$dir/$2.png" "$dir/$3.png" "$1" ${4:-}; }
 
 adb install "$apk"
 adb shell am start -W -n $app/.MainActivity
@@ -60,7 +60,7 @@ sleep 40; shot video-1; sleep 2; shot video-2
 zona mueve video-1 video-2
 tap 'content-desc="Camera 1"'
 sleep 15; shot completa-1; sleep 2; shot completa-2
-zona mueve completa-1 completa-2
+zona mueve completa-1 completa-2 todo
 adb shell input keyevent KEYCODE_BACK
 sleep 25; shot vuelve-1; sleep 2; shot vuelve-2
 zona mueve vuelve-1 vuelve-2
