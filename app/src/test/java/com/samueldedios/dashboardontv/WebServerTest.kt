@@ -47,6 +47,10 @@ class WebServerTest {
 
     @Test fun pideElPinAntesDeAceptarTeclas() {
         assertEquals(200, call("/").first)
+        assertEquals("la dirección del QR abre la página", 200, call("/P123456").first)
+        assertEquals(404, call("/P1234567").first)
+        assertEquals(200, call("/manifest.json").first)
+        assertEquals(404, call("/licencias-mit.txt").first)
         assertEquals(401, call("/api/key", "key=ok").first)
         assertEquals(401, call("/api/key", "key=ok", "falso").first)
         assertTrue(calls.isEmpty())

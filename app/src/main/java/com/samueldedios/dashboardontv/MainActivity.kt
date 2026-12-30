@@ -185,8 +185,13 @@ class MainActivity : Activity() {
     private fun home(): View {
         val hidden = panel.store.config.settings.hidden
         val content = column().apply { setPadding(dp(40), dp(24), dp(40), dp(24)) }
-        content.addView(header())
-        content.addView(launchRow("inputs" !in hidden, "apps" !in hidden))
+        content.addView(line().apply {
+            addView(column().apply {
+                addView(header(), LinearLayout.LayoutParams(MATCH_PARENT, dp(38)))
+                addView(launchRow("inputs" !in hidden, "apps" !in hidden))
+            }, weighted(1f))
+            addView(smallCode().apply { button("setup") { go(Page.PHONE) } }, LinearLayout.LayoutParams(dp(SMALL_QR + 6), dp(SMALL_QR + 6)).apply { marginStart = dp(14) })
+        })
         val devices = sorted(if (demo()) Demo.devices else panel.monitor.devices())
         order = devices.map { it.id }
         val network = devices.filter { it.group == "network" }
@@ -220,13 +225,8 @@ class MainActivity : Activity() {
             memory = text(11f, look.dim).also { addView(it) }
             storage = text(11f, look.dim).also { it.setPadding(dp(14), 0, dp(14), 0); addView(it) }
         }
-        addView(line().apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(7), dp(12), dp(7))
-            button("setup") { go(Page.PHONE) }
-            addView(icon(R.drawable.ic_phone, look.ink), LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(7) })
-            address = text(11f, look.ink, "", look.bold).also { addView(it) }
-        })
+        addView(icon(R.drawable.ic_phone, look.dim), LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(5) })
+        addView(text(11f, look.dim, getString(R.string.phone_title)))
     }
 
     /** Entradas y apps comparten una fila; si no caben, se desplaza con el foco. */
@@ -234,9 +234,11 @@ class MainActivity : Activity() {
         val row = line()
         val count = (if (showInputs) inputs.size + 1 else 0) + (if (showApps) shortcuts().size + 1 else 0)
         // Encoge las tarjetas hasta donde se lean, para que la fila entre completa.
-        val width = ((WIDTH - 24 - 8 * count) / maxOf(1, count)).coerceIn(88, 104)
+        val width = ((WIDTH - SMALL_QR - 20 - 24 - 8 * count) / maxOf(1, count)).coerceIn(68, 104)
+        val stacked = width < 88 // angostas, llevan el icono arriba del nombre
         fun group(title: Int, tiles: List<View>) {
             val tilesRow = line()
+            if (stacked) tiles.forEach { stack(it as LinearLayout) }
             tiles.forEach { tilesRow.addView(it, LinearLayout.LayoutParams(dp(width), dp(50)).apply { marginEnd = dp(8) }) }
             row.addView(column().apply { addView(heading(title)); addView(tilesRow) }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(12) })
         }
@@ -250,6 +252,29 @@ class MainActivity : Activity() {
             addView(row)
             layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) }
         }
+    }
+
+    private fun stack(tile: LinearLayout) = tile.run {
+        if (childCount < 2) return@run // una imagen ancha ya trae el nombre
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER
+        setPadding(dp(3), 0, dp(3), 0)
+        getChildAt(0).layoutParams = LinearLayout.LayoutParams(dp(20), dp(20))
+        (getChildAt(1) as TextView).run { textSize = 11f * minOf(1.2f, look.scale); gravity = Gravity.CENTER; layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT) }
+    }
+
+    /** El QR que está siempre a la vista: sin el control de la TV, el celular hace de control. */
+    private fun smallCode() = FrameLayout(this).apply {
+        setPadding(dp(3), dp(3), dp(3), dp(3))
+        address = text(12f, look.dim).also { it.maxLines = 3; it.gravity = Gravity.CENTER; addView(it, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
+        code = ImageView(context).also { it.contentDescription = getString(R.string.phone_title); addView(it, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
+    }
+
+    /** Agrega el QR en la esquina; no se mueve al desplazar el contenido. */
+    private fun withSmallCode(content: LinearLayout, scroll: ScrollView) = FrameLayout(this).apply {
+        content.run { setPadding(paddingLeft, paddingTop, dp(40 + SMALL_QR + 20), paddingBottom) }
+        addView(scroll, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        addView(smallCode(), FrameLayout.LayoutParams(dp(SMALL_QR + 6), dp(SMALL_QR + 6), Gravity.TOP or Gravity.END).apply { topMargin = dp(24); marginEnd = dp(40) })
     }
 
     /** Las apps fijadas desde la web; mientras no haya ninguna, las primeras instaladas. */
@@ -439,7 +464,8 @@ class MainActivity : Activity() {
             addView(text(21f, look.ink, getString(titles[step]), look.bold).apply { setPadding(0, dp(6), 0, dp(14)) })
             when (step) { 0 -> welcomePermissions(); 1 -> welcomeServer(); 2 -> welcomeUser(); else -> welcomePhone() }
         }
-        return ScrollView(this).apply { isFillViewport = true; isFocusable = false; clipChildren = false; addView(content) }
+        val scroll = ScrollView(this).apply { isFillViewport = true; isFocusable = false; clipChildren = false; addView(content) }
+        return if (step < 3) withSmallCode(content, scroll) else scroll
     }
 
     private fun LinearLayout.welcomePermissions() {
@@ -565,7 +591,7 @@ class MainActivity : Activity() {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             })
-        }, LinearLayout.LayoutParams(dp(400), dp(44)).apply { bottomMargin = dp(12) })
+        }, LinearLayout.LayoutParams(dp(320), dp(44)).apply { bottomMargin = dp(12) })
     }
 
     /** Los permisos y el asistente son solo para el administrador; el QR y el control siguen a la vista de todos. */
@@ -601,7 +627,8 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(16) })
             fill()
         }
-        return ScrollView(this).apply { isFillViewport = true; isFocusable = false; addView(content) }
+        val scroll = ScrollView(this).apply { isFillViewport = true; isFocusable = false; addView(content) }
+        return if (page == Page.PHONE) scroll else withSmallCode(content, scroll)
     }
 
     // --- Datos en pantalla ---
@@ -636,6 +663,8 @@ class MainActivity : Activity() {
             else -> "" to 0
         }
         notice.visibility = if (message.isEmpty()) View.GONE else View.VISIBLE
+        // Un aviso importa más que la memoria libre, y no entran los dos.
+        for (extra in listOf(memory, storage)) extra?.visibility = if (message.isEmpty()) View.VISIBLE else View.GONE
         if (notice.text.toString() == message) return
         notice.text = message
         notice.setTextColor(color)
@@ -652,12 +681,12 @@ class MainActivity : Activity() {
         address?.text = when {
             ip == null -> getString(if (page != Page.HOME) R.string.web_no_network else R.string.configure_offline)
             port == 0 -> getString(R.string.web_starting)
-            page != Page.HOME -> getString(R.string.phone_manual, "http://$ip:$port", ControlService.pin(this))
-            else -> getString(R.string.phone_title)
+            else -> getString(R.string.phone_manual, "http://$ip:$port", ControlService.pin(this))
         }
         code?.visibility = if (ready) View.VISIBLE else View.GONE
-        // Al terminar el asistente, el enlace lleva directo a la configuración.
-        if (ready) showCode("http://$ip:$port/#p=${ControlService.pin(this)}" + if (page == Page.WELCOME) "&c" else "")
+        // En mayúsculas y sin otros signos, el código tiene menos puntos y se lee de más lejos.
+        // P abre el control. Al terminar el asistente, C lleva directo a la configuración, que igual pide la contraseña.
+        if (ready) showCode("HTTP://$ip:$port/" + (if (page == Page.WELCOME && step == 3) "C" else "P") + ControlService.pin(this))
         val home = Device.homePackage(this)
         diagnostics?.text = listOf(
             getString(R.string.diag_device, "${Build.MANUFACTURER} ${Build.MODEL}", Build.VERSION.RELEASE, Build.VERSION.SDK_INT),
@@ -671,11 +700,11 @@ class MainActivity : Activity() {
         val view = code ?: return
         if (link == coded) return
         coded = link
-        val qr = QrCode.encodeText(link, QrCode.Ecc.MEDIUM)
-        // Cada punto se amplía sin suavizar; el margen blanco de cuatro puntos es parte del código.
-        val size = qr.size + 8
+        val qr = QrCode.encodeText(link, QrCode.Ecc.LOW) // sube sola la corrección si entra en el mismo tamaño
+        // Cada punto se amplía sin suavizar; el margen blanco es parte del código.
+        val size = qr.size + 2 * QUIET
         val image = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        for (y in 0 until size) for (x in 0 until size) image.setPixel(x, y, if (qr.getModule(x - 4, y - 4)) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
+        for (y in 0 until size) for (x in 0 until size) image.setPixel(x, y, if (qr.getModule(x - QUIET, y - QUIET)) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
         view.setImageDrawable(BitmapDrawable(resources, image).apply { setFilterBitmap(false); setAntiAlias(false) })
     }
 
@@ -837,6 +866,9 @@ class MainActivity : Activity() {
         private const val COLUMNS = 6
         private const val WIDTH = 880
         private const val QR = 330
+        /** 31 puntos de 4 dp: 25 del código y 3 de margen a cada lado. */
+        private const val SMALL_QR = 124
+        private const val QUIET = 3
         private const val FIRST = "first"
         private const val NEXT = "next"
         @Volatile var visible = false
