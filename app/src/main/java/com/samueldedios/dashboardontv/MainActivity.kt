@@ -52,7 +52,7 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
-    private enum class Page { WELCOME, HOME, APPS, PHONE, LOCK, SETUP }
+    private enum class Page { WELCOME, HOME, APPS, PHONE, LOCK, SETUP, DETAIL, CAMERA }
 
     private val panel by lazy { Panel.get(this) }
     private val main = Handler(Looper.getMainLooper())
@@ -65,6 +65,9 @@ class MainActivity : Activity() {
     private var kind = "ha"
     private var problem = ""
     private var busy = false
+    private var detail: DeviceConfig? = null
+    private var camera = 0
+    private var video: CameraView? = null
     /** Equipos en el orden en que están dibujados. */
     private var order = emptyList<String>()
     private var apps: List<AppEntry> = emptyList()
@@ -74,8 +77,6 @@ class MainActivity : Activity() {
     private var moved = false
     private val cards = HashMap<String, (Reading) -> Unit>()
     private var notice: TextView? = null
-    private var memory: TextView? = null
-    private var storage: TextView? = null
     private var address: TextView? = null
     private var diagnostics: TextView? = null
     private var code: ImageView? = null
@@ -115,6 +116,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         visible = false
+        video?.stop()
         panel.monitor.stop()
         panel.store.changed = {}
         panel.monitor.changed = {}
@@ -153,6 +155,7 @@ class MainActivity : Activity() {
         if (page == next) return
         page = next
         moved = false
+        if (next != Page.HOME && next != Page.CAMERA) { video?.stop(); video = null }
         problem = ""
         typed -= "unlock"
         render()
@@ -166,10 +169,11 @@ class MainActivity : Activity() {
         val focus = if (moved) root.findFocus()?.tag else null
         look = Look(this, panel.store.config.settings)
         cards.clear()
-        notice = null; memory = null; storage = null; address = null; diagnostics = null; code = null; coded = ""
+        notice = null; address = null; diagnostics = null; code = null; coded = ""
         root.background = look.background()
         root.removeAllViews()
-        root.addView(when (page) { Page.WELCOME -> welcome(); Page.HOME -> home(); Page.APPS -> allApps(); Page.PHONE -> phone(); Page.LOCK -> lock(); Page.SETUP -> setup() }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        root.addView(when (page) { Page.WELCOME -> welcome(); Page.HOME -> home(); Page.APPS -> allApps(); Page.PHONE -> phone(); Page.LOCK -> lock(); Page.SETUP -> setup(); Page.DETAIL -> details(); Page.CAMERA -> fullCamera() }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        if (video?.parent == null) { video?.stop(); video = null }
         refreshHeader()
         refreshCards()
         val first = listOfNotNull(focus, apps.firstOrNull()?.id.takeIf { page == Page.APPS }, "address:$kind", "user", "unlock", NEXT, FIRST, shortcuts().firstOrNull()?.id, "settings", "setup")
@@ -182,26 +186,143 @@ class MainActivity : Activity() {
         return super.dispatchKeyEvent(event)
     }
 
+    private fun visible(): List<DeviceConfig> {
+        val hidden = panel.store.config.settings.hidden
+        return sorted(if (demo()) Demo.devices else panel.monitor.devices()).filter { it.group !in hidden }
+    }
+
+    /** Arriba, lo de siempre en una TV. Debajo, las cámaras y los equipos, con los caídos primero. */
     private fun home(): View {
         val hidden = panel.store.config.settings.hidden
-        val content = column().apply { setPadding(dp(40), dp(24), dp(40), dp(24)) }
-        content.addView(line().apply {
-            addView(column().apply {
-                addView(header(), LinearLayout.LayoutParams(MATCH_PARENT, dp(38)))
-                addView(launchRow("inputs" !in hidden, "apps" !in hidden))
-            }, weighted(1f))
-            addView(smallCode().apply { button("setup") { go(Page.PHONE) } }, LinearLayout.LayoutParams(dp(SMALL_QR + 6), dp(SMALL_QR + 6)).apply { marginStart = dp(14) })
-        })
-        val devices = sorted(if (demo()) Demo.devices else panel.monitor.devices())
+        val devices = visible()
         order = devices.map { it.id }
-        val network = devices.filter { it.group == "network" }
-        val others = devices.filter { it.group == "devices" }
-        val columns = line()
-        if ("network" !in hidden && network.isNotEmpty()) columns.addView(section(R.string.network, grid(network)), weighted(2f))
-        if ("devices" !in hidden && others.isNotEmpty()) columns.addView(section(R.string.devices, list(others)), weighted(1f).apply { if (columns.childCount > 0) marginStart = dp(12) })
-        if (devices.isEmpty()) columns.addView(text(14f, look.dim, getString(R.string.no_devices)))
-        content.addView(columns, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16) })
-        return ScrollView(this).apply { isFillViewport = true; isVerticalScrollBarEnabled = false; isFocusable = false; clipChildren = false; addView(content) }
+        val cameras = "cameras" !in hidden && (demo() || panel.store.config.cameras.address.isNotEmpty())
+        val stage = FrameLayout(this).apply { clipChildren = false }
+        // Lo que se desplaza se corta en su borde; el espacio extra deja crecer la fila con el foco y separa la barra.
+        fun placeList(body: View, width: Int, height: Int, gravity: Int, top: Int) = stage.addView(FrameLayout(this).apply {
+            addView(ScrollView(context).apply {
+                isFocusable = false; clipToPadding = false; isScrollbarFadingEnabled = false
+                scrollBarStyle = View.SCROLLBARS_OUTSIDE_OVERLAY
+                setPadding(dp(4), dp(4), dp(8), dp(4))
+                addView(body)
+            })
+        }, FrameLayout.LayoutParams(width + dp(12), height + dp(8), Gravity.TOP or gravity).apply { leftMargin = dp(36); rightMargin = dp(32); topMargin = dp(top - 4) })
+        fun place(view: View, width: Int, height: Int, gravity: Int, top: Int) = stage.addView(view, FrameLayout.LayoutParams(width, height, gravity).apply {
+            leftMargin = dp(40); rightMargin = dp(40); topMargin = dp(top); bottomMargin = dp(24)
+        })
+        val screen = resources.displayMetrics
+        val height = minOf(screen.widthPixels, screen.heightPixels)
+        val video = height - dp(CONTENT_TOP + STRIP + 8 + 24)
+        val left = if (cameras) video * 16 / 9 else (screen.widthPixels - dp(80)) * 2 / 3
+        val right = screen.widthPixels - dp(80 + 12) - left
+        val internet = devices.filter { it.type == "internet" }.take(1)
+        if (cameras) {
+            place(cameras(), left, video, Gravity.TOP or Gravity.START, CONTENT_TOP)
+            // Sin Internet que mostrar, la franja queda libre.
+            internet.forEach { place(strip(it), left, dp(STRIP), Gravity.BOTTOM or Gravity.START, 0) }
+        } else {
+            val network = devices.filter { it.group == "network" }
+            val body = if (devices.isEmpty()) text(14f, look.dim, getString(R.string.no_devices)) else grid(network)
+            placeList(body, left, height - dp(CONTENT_TOP + 24), Gravity.START, CONTENT_TOP)
+        }
+        val list = if (cameras) devices - internet.toSet() else devices.filter { it.group != "network" }
+        // El QR es más alto que la fila de apps: la lista empieza más abajo que las cámaras.
+        val top = CONTENT_TOP + 28
+        val space = height - dp(top + 24)
+        placeList(list(list, (space - dp(5) * (ROWS - 1)) / ROWS), right, space, Gravity.END, top)
+        place(column().apply {
+            addView(header(), LinearLayout.LayoutParams(MATCH_PARENT, dp(38)))
+            addView(launchRow("inputs" !in hidden, "apps" !in hidden))
+        }, screen.widthPixels - dp(80 + SMALL_QR + 6 + 14), WRAP_CONTENT, Gravity.TOP or Gravity.START, 24)
+        place(smallCode().apply { button("setup") { go(Page.PHONE) }; background = ring() }, dp(SMALL_QR + 6), dp(SMALL_QR + 6), Gravity.TOP or Gravity.END, 24)
+        return stage
+    }
+
+    /** El video es uno solo; encima van cuatro cuadros para elegir una cámara. */
+    private fun cameras(): View = FrameLayout(this).apply {
+        addView(cameraView(null), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        addView(column().apply {
+            for (y in 0..1) addView(line().apply {
+                for (x in 0..1) addView(View(context).apply {
+                    val n = y * 2 + x
+                    button("camera:$n") { camera = n; go(Page.CAMERA) }
+                    background = ring()
+                    contentDescription = getString(R.string.camera_number, n + 1)
+                    onFocusChangeListener = null // crecer taparía a las otras cámaras
+                }, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+            }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+    }
+
+    /** Conserva el video al rehacer la pantalla: abrirlo de nuevo tarda varios segundos. */
+    private fun cameraView(only: Int?): View {
+        if (demo()) return DemoCameras(this, look, resources.getStringArray(R.array.demo_cameras).toList(), getString(R.string.camera_lost), only)
+        val link = panel.store.config.cameras.link(if (only == null) "mosaico" else "cam${only + 1}")
+        val view = video?.takeIf { it.link == link } ?: CameraView(this, look, link).also { video?.stop(); video = it }
+        (view.parent as? ViewGroup)?.removeView(view)
+        if (visible) view.start()
+        return view
+    }
+
+    private fun fullCamera() = FrameLayout(this).apply {
+        setBackgroundColor(0xFF000000.toInt())
+        isFocusable = true
+        addView(cameraView(camera), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+    }
+
+    /** Internet en una franja: las medidas y la última hora. */
+    private fun strip(d: DeviceConfig): View = line().apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(14), dp(7), dp(14), dp(7))
+        button("dev:" + d.id) { show(d) }
+        addView(column().apply {
+            addView(text(14f, look.ink, d.name, look.bold))
+            addView(text(10.5f, look.dim, getString(R.string.type_internet)))
+        }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(20) })
+        val values = line()
+        addView(values, weighted(1.35f))
+        val chart = Chart(context, look, "", "")
+        addView(chart, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginStart = dp(8) })
+        cards[d.id] = { r -> chart.show(r.trend["download"].orEmpty(), r.trend["upload"].orEmpty(), r.state == State.STALE); measures(values, d, r) }
+    }
+
+    /** Todo lo que se sabe de un equipo. Solo para mirar. */
+    private fun show(d: DeviceConfig) {
+        detail = d
+        panel.monitor.refresh(d.id)
+        go(Page.DETAIL)
+    }
+
+    private fun details(): View {
+        val d = detail ?: return home()
+        return page(0, d.name) {
+            val state = text(18f, look.ink, "", look.bold)
+            val seen = text(12.5f, look.dim)
+            val values = column()
+            val chart = Chart(context, look, getString(R.string.hour_ago), getString(R.string.now))
+            addView(text(13f, look.dim, getString(typeName(d.type))))
+            addView(state.apply { setPadding(0, dp(6), 0, dp(14)) })
+            addView(values)
+            if (d.type == "internet") addView(chart, LinearLayout.LayoutParams(MATCH_PARENT, dp(150)).apply { topMargin = dp(10); bottomMargin = dp(10) })
+            addView(seen.apply { setPadding(0, dp(12), 0, 0) })
+            cards[d.id] = { r ->
+                state.text = stateText(r)
+                state.setTextColor(if (r.state == State.OK) look.ok else color(r.state))
+                chart.show(r.trend["download"].orEmpty(), r.trend["upload"].orEmpty(), r.state == State.STALE)
+                values.removeAllViews()
+                r.metrics.chunked(4).forEach { part ->
+                    values.addView(line().apply {
+                        part.forEach { m -> addView(column().apply {
+                            addView(text(20f, if (r.state == State.OK) look.ink else look.off, m.value, look.bold))
+                            addView(text(12f, look.dim, getString(metricName(m.label))))
+                        }, weighted(1f)) }
+                        repeat(4 - part.size) { addView(View(context), LinearLayout.LayoutParams(0, 1, 1f)) }
+                    }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(12) })
+                }
+                val at = panel.monitor.seen(d.id)
+                seen.text = if (at == 0L) "" else getString(R.string.last_reading, DateFormat.getTimeFormat(context).format(at))
+            }
+        }
     }
 
     private fun header() = line().apply {
@@ -221,10 +342,6 @@ class MainActivity : Activity() {
             addView(it, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
         }
         addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-        if (look.scale < 1.3f) { // con texto grande no entran
-            memory = text(11f, look.dim).also { addView(it) }
-            storage = text(11f, look.dim).also { it.setPadding(dp(14), 0, dp(14), 0); addView(it) }
-        }
         addView(icon(R.drawable.ic_phone, look.dim), LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(5) })
         addView(text(11f, look.dim, getString(R.string.phone_title)))
     }
@@ -236,21 +353,21 @@ class MainActivity : Activity() {
         // Encoge las tarjetas hasta donde se lean, para que la fila entre completa.
         val width = ((WIDTH - SMALL_QR - 20 - 24 - 8 * count) / maxOf(1, count)).coerceIn(68, 104)
         val stacked = width < 88 // angostas, llevan el icono arriba del nombre
-        fun group(title: Int, tiles: List<View>) {
+        fun group(tiles: List<View>) {
             val tilesRow = line()
             if (stacked) tiles.forEach { stack(it as LinearLayout) }
-            tiles.forEach { tilesRow.addView(it, LinearLayout.LayoutParams(dp(width), dp(50)).apply { marginEnd = dp(8) }) }
-            row.addView(column().apply { addView(heading(title)); addView(tilesRow) }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(12) })
+            tiles.forEach { tilesRow.addView(it, LinearLayout.LayoutParams(dp(width), dp(54)).apply { marginEnd = dp(8) }) }
+            row.addView(tilesRow, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(12) })
         }
-        if (showInputs) group(R.string.inputs, inputs.map { input -> iconTile(R.drawable.ic_hdmi, input.label, "in:" + input.label) { open(input.open) } } +
+        if (showInputs) group(inputs.map { input -> iconTile(if (input.label == "TV") R.drawable.ic_tv else R.drawable.ic_hdmi, input.label, "in:" + input.label) { open(input.open) } } +
             iconTile(R.drawable.ic_gear, getString(R.string.settings), "settings") { open(ACTION_SETTINGS) })
-        if (showApps) group(R.string.apps_short, shortcuts().map { app -> appTile(app, false) } +
+        if (showApps) group(shortcuts().map { app -> appTile(app, false) } +
             iconTile(R.drawable.ic_grid, getString(R.string.all_apps), "all") { go(Page.APPS) })
         return HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false; isFocusable = false
             clipChildren = false; clipToPadding = false
             addView(row)
-            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) }
+            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) }
         }
     }
 
@@ -299,8 +416,8 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun list(devices: List<DeviceConfig>) = column().apply {
-        devices.forEachIndexed { i, d -> addView(row(d), height(41, 5, i)) }
+    private fun list(devices: List<DeviceConfig>, height: Int) = column().apply {
+        devices.forEachIndexed { i, d -> addView(row(d), LinearLayout.LayoutParams(MATCH_PARENT, height).apply { if (i > 0) topMargin = dp(5) }) }
     }
 
     /** Alto fijo por fila; crece poco con el texto grande para que las seis filas entren en la pantalla. */
@@ -309,7 +426,7 @@ class MainActivity : Activity() {
 
     private fun card(d: DeviceConfig): View = column().apply {
         setPadding(dp(13), dp(9), dp(13), dp(9))
-        button("dev:" + d.id) { panel.monitor.refresh(d.id) }
+        button("dev:" + d.id) { show(d) }
         val dot = View(context)
         val chart = Chart(context, look, getString(R.string.hour_ago), getString(R.string.now))
         addView(line().apply {
@@ -335,23 +452,27 @@ class MainActivity : Activity() {
         cards[d.id] = { r ->
             dot.background = circle(color(r.state))
             chart.show(r.trend["download"].orEmpty(), r.trend["upload"].orEmpty(), r.state == State.STALE)
-            val measured = r.metrics.isNotEmpty() && (r.state == State.OK || r.state == State.STALE)
-            val items = if (measured) r.metrics.map { it.value to getString(metricName(it.label)) } else listOf(stateText(r) to "")
-            // Reutiliza los textos si la forma no cambió: evita rehacer la pantalla en cada lectura.
-            if (values.childCount != items.size) {
-                values.removeAllViews()
-                items.forEach { _ ->
-                    values.addView(column().apply { addView(text(15f * minOf(1f, 1.2f / look.scale), look.ink, "", look.bold)); addView(text(10.5f, look.dim)); setPadding(0, 0, dp(5), 0) }, weighted(1f))
-                }
+            measures(values, d, r)
+        }
+    }
+
+    private fun measures(values: LinearLayout, d: DeviceConfig, r: Reading) {
+        val measured = r.metrics.isNotEmpty() && (r.state == State.OK || r.state == State.STALE)
+        val items = if (measured) r.metrics.map { it.value to getString(metricName(it.label)) } else listOf(stateText(r) to "")
+        // Reutiliza los textos si la forma no cambió: evita rehacer la pantalla en cada lectura.
+        if (values.childCount != items.size) {
+            values.removeAllViews()
+            items.forEach { _ ->
+                values.addView(column().apply { addView(text(15f * minOf(1f, 1.2f / look.scale), look.ink, "", look.bold)); addView(text(10.5f, look.dim)); setPadding(0, 0, dp(5), 0) }, weighted(1f))
             }
-            items.forEachIndexed { i, (value, label) ->
-                val cell = values.getChildAt(i) as ViewGroup
-                (cell.getChildAt(0) as TextView).run { text = value; setTextColor(if (r.state == State.OK) look.ink else color(r.state)) }
-                (cell.getChildAt(1) as TextView).run {
-                    text = label
-                    // El color del texto dice qué línea del gráfico es.
-                    if (d.type == "internet") setTextColor(when (r.metrics.getOrNull(i)?.label.takeIf { r.state == State.OK }) { "download" -> look.ok; "upload" -> look.up; else -> look.dim })
-                }
+        }
+        items.forEachIndexed { i, (value, label) ->
+            val cell = values.getChildAt(i) as ViewGroup
+            (cell.getChildAt(0) as TextView).run { text = value; setTextColor(tint(if (r.state == State.OK) look.ink else color(r.state))) }
+            (cell.getChildAt(1) as TextView).run {
+                text = label
+                // El color del texto dice qué línea del gráfico es.
+                if (d.type == "internet") setTextColor(tint(when (r.metrics.getOrNull(i)?.label.takeIf { r.state == State.OK }) { "download" -> look.ok; "upload" -> look.up; else -> look.dim }))
             }
         }
     }
@@ -359,28 +480,58 @@ class MainActivity : Activity() {
     private fun row(d: DeviceConfig): View = line().apply {
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(12), 0, dp(12), 0)
-        button("dev:" + d.id) { panel.monitor.refresh(d.id) }
-        addView(icon(deviceIcon(d), look.dim), LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(9) })
-        addView(text(12.5f, look.ink, d.name, look.bold), weighted(1f))
-        val status = text(11f, look.dim)
-        val dot = View(context)
+        button("dev:" + d.id) { show(d) }
+        val picture = icon(deviceIcon(d), look.dim)
+        addView(picture, LinearLayout.LayoutParams(dp(17), dp(17)).apply { marginEnd = dp(10) })
+        // Con texto grande, dos líneas no caben en el alto de la fila.
+        val cap = minOf(1f, 1.2f / look.scale)
+        val more = text(10f * cap, look.dim)
+        addView(column().apply { addView(text(12.5f * cap, look.ink, d.name, look.bold)); addView(more) }, weighted(1f))
+        val status = text(11f * cap, look.ink)
+        val mark = icon(R.drawable.ic_check, look.ok)
         addView(status, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8); marginEnd = dp(8) })
-        addView(dot, LinearLayout.LayoutParams(dp(8), dp(8)))
+        addView(mark, LinearLayout.LayoutParams(dp(14), dp(14)))
+        var alarmed: Boolean? = null
         cards[d.id] = { r ->
-            dot.background = circle(color(r.state))
-            status.text = summary(d, r) ?: stateText(r)
-            status.setTextColor(if (r.state == State.OK) look.dim else color(r.state))
+            val bad = r.state == State.DOWN || r.state == State.ERROR
+            if (bad != alarmed) {
+                alarmed = bad
+                background = if (bad) focusable(look.alarm, look.bad) else focusable()
+                picture.imageTintList = tint(if (bad) look.bad else look.dim)
+            }
+            val known = if (r.state == State.OK || r.state == State.STALE) summary(d, r) else emptyList()
+            more.text = if (bad) stateText(r) else known.getOrNull(1) ?: getString(typeName(d.type))
+            more.setTextColor(tint(if (bad) look.ink else look.dim))
+            status.text = if (bad) "" else known.firstOrNull() ?: stateText(r)
+            status.setTextColor(tint(if (r.state == State.OK) look.ink else color(r.state)))
+            // La marca también distingue el estado para quien confunde el rojo y el verde.
+            mark.setImageResource(if (bad) R.drawable.ic_close else R.drawable.ic_check)
+            mark.imageTintList = tint(color(r.state))
+            mark.visibility = if (bad || r.state == State.OK) View.VISIBLE else View.INVISIBLE
         }
     }
 
-    /** Lo que cabe de un equipo en una fila. */
-    private fun summary(d: DeviceConfig, r: Reading): String? {
-        if (r.state != State.OK && r.state != State.STALE) return null
-        fun value(label: String) = r.metrics.find { it.label == label }?.value
-        value("download")?.let { return "↓ $it" }
-        value("containers")?.let { return getString(R.string.containers_up, it) }
-        val parts = listOf("cpu" to R.string.metric_cpu, if (d.type == "nas") "disk" to R.string.metric_disk else "memory" to R.string.metric_ram)
-        return parts.mapNotNull { (label, name) -> value(label)?.let { getString(name) + " " + it } }.joinToString("  ").ifEmpty { null }
+    /** Las dos medidas más útiles de cada tipo de equipo, la principal primero. */
+    private fun summary(d: DeviceConfig, r: Reading): List<String> {
+        val wanted = when (d.type) {
+            "adguard" -> listOf("latency", "blocked", "queries")
+            "mikrotik", "router" -> listOf("leases", "cpu", "memory")
+            "nas", "storage" -> listOf("disk", "temperature", "cpu")
+            "qbittorrent" -> listOf("download", "torrents")
+            "node", "vm" -> listOf("memory", "cpu", "disk")
+            else -> listOf("containers", "cpu", "memory", "disk", "temperature", "download")
+        }
+        return wanted.mapNotNull { label ->
+            val value = r.metrics.find { it.label == label }?.value ?: return@mapNotNull null
+            when (label) {
+                "containers" -> getString(R.string.containers_up, value)
+                "download" -> "↓ $value"
+                "latency", "temperature" -> value
+                "memory" -> getString(R.string.metric_ram) + " " + value
+                "cpu", "disk" -> getString(metricName(label)) + " " + value
+                else -> value + " " + getString(metricName(label)).lowercase()
+            }
+        }
     }
 
     private fun allApps() = page(R.string.apps) {
@@ -585,7 +736,11 @@ class MainActivity : Activity() {
             setPadding(dp(14), 0, dp(14), 0)
             tag = key
             contentDescription = label
-            background = focusable()
+            background = StateListDrawable().apply { // no se invierte: el cursor dejaría de verse
+                addState(intArrayOf(android.R.attr.state_focused), shape(look.focus, look.ink, 3))
+                addState(intArrayOf(), shape(look.card, look.edge, 1))
+            }
+            setTextColor(look.ink)
             addTextChangedListener(object : TextWatcher {
                 override fun afterTextChanged(value: Editable) { typed[key] = value.toString() }
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -615,14 +770,14 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(dp(240), dp(48)).apply { topMargin = dp(8) })
     }
 
-    private fun page(title: Int, fill: LinearLayout.() -> Unit): View {
+    private fun page(title: Int, name: String = getString(title), fill: LinearLayout.() -> Unit): View {
         val content = column().apply {
             setPadding(dp(40), dp(24), dp(40), dp(24))
             addView(line().apply {
                 gravity = Gravity.CENTER_VERTICAL
-                addView(text(20f, look.ink, getString(title), look.bold), weighted(1f))
+                addView(text(20f, look.ink, name, look.bold), weighted(1f))
                 addView(text(12f, look.ink, getString(R.string.back), look.bold).apply {
-                    setPadding(dp(16), dp(8), dp(16), dp(8)); button(FIRST) { go(Page.HOME) }
+                    setPadding(dp(16), dp(8), dp(16), dp(8)); button(FIRST) { back() }
                 })
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(16) })
             fill()
@@ -639,7 +794,7 @@ class MainActivity : Activity() {
     private fun sorted(devices: List<DeviceConfig>) = devices.sortedBy { if (reading(it.id).state in listOf(State.DOWN, State.ERROR)) 0 else 1 }
 
     private fun refreshCards() {
-        if (page == Page.HOME && order != sorted(if (demo()) Demo.devices else panel.monitor.devices()).map { it.id }) return render()
+        if (page == Page.HOME && order != visible().map { it.id }) return render()
         val readings = cards.mapValues { (id, _) -> reading(id) }
         cards.forEach { (id, show) -> show(readings.getValue(id)) }
         refreshNotice(readings.values.count { it.state == State.DOWN })
@@ -656,15 +811,12 @@ class MainActivity : Activity() {
             demo() -> getString(R.string.demo_data) to look.warn
             panel.monitor.fallback -> getString(R.string.server_fallback, name) to look.warn
             // Mientras otro servidor responda, importa más qué equipos cayeron.
-            down > 0 && failed.size < servers.size -> fallen
+            down > 0 && failed.size < servers.size -> "" to 0
             failed.isNotEmpty() -> (if (answered == 0L) getString(R.string.server_problem, name)
                 else getString(R.string.server_stale, name, DateFormat.getTimeFormat(this).format(answered))) to look.warn
-            down > 0 -> fallen
-            else -> "" to 0
+            else -> "" to 0 // los caídos ya se ven primero en la lista
         }
         notice.visibility = if (message.isEmpty()) View.GONE else View.VISIBLE
-        // Un aviso importa más que la memoria libre, y no entran los dos.
-        for (extra in listOf(memory, storage)) extra?.visibility = if (message.isEmpty()) View.VISIBLE else View.GONE
         if (notice.text.toString() == message) return
         notice.text = message
         notice.setTextColor(color)
@@ -672,9 +824,6 @@ class MainActivity : Activity() {
     }
 
     private fun refreshHeader() {
-        val info = ActivityManager.MemoryInfo().also { getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
-        memory?.text = getString(R.string.free_ram, Formatter.formatShortFileSize(this, info.availMem))
-        storage?.text = getString(R.string.free_storage, Formatter.formatShortFileSize(this, StatFs(filesDir.path).availableBytes))
         val ip = ControlService.addresses().firstOrNull()
         val port = ControlService.port
         val ready = ip != null && port != 0
@@ -687,12 +836,15 @@ class MainActivity : Activity() {
         // En mayúsculas y sin otros signos, el código tiene menos puntos y se lee de más lejos.
         // P abre el control. Al terminar el asistente, C lleva directo a la configuración, que igual pide la contraseña.
         if (ready) showCode("HTTP://$ip:$port/" + (if (page == Page.WELCOME && step == 3) "C" else "P") + ControlService.pin(this))
+        if (diagnostics == null) return
         val home = Device.homePackage(this)
+        val info = ActivityManager.MemoryInfo().also { getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
         diagnostics?.text = listOf(
             getString(R.string.diag_device, "${Build.MANUFACTURER} ${Build.MODEL}", Build.VERSION.RELEASE, Build.VERSION.SDK_INT),
             getString(R.string.diag_home, if (home == packageName) getString(R.string.app_name) else home ?: getString(R.string.diag_home_unset)),
             getString(if (HomeKeyService.running) R.string.diag_key_on else R.string.diag_key_off) + (HomeKeyService.lastKey?.let { " ($it)" } ?: ""),
             getString(R.string.diag_inputs, inputs.size),
+            getString(R.string.free_ram, Formatter.formatShortFileSize(this, info.availMem)) + ", " + getString(R.string.free_storage, Formatter.formatShortFileSize(this, StatFs(filesDir.path).availableBytes)),
         ).joinToString("\n")
     }
 
@@ -771,12 +923,18 @@ class MainActivity : Activity() {
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode != KeyEvent.KEYCODE_BACK) return super.onKeyUp(keyCode, event)
+        back()
+        return true
+    }
+
+    private fun back() {
         when (page) {
             Page.WELCOME -> if (step > 0) turn(step - 1) else if (panel.store.config.settings.welcomed) go(Page.HOME)
             Page.LOCK, Page.SETUP -> go(Page.PHONE)
+            Page.CAMERA -> { go(Page.HOME); root.findViewWithTag<View?>("camera:$camera")?.requestFocus() }
+            Page.DETAIL -> { go(Page.HOME); root.findViewWithTag<View?>("dev:" + detail?.id)?.requestFocus() }
             else -> go(Page.HOME)
         }
-        return true
     }
 
     // --- Piezas ---
@@ -806,27 +964,38 @@ class MainActivity : Activity() {
         addView(text(12f * minOf(1f, 1.15f / look.scale), look.ink, label, look.bold)) // con texto grande no cabría
     }
 
-    private fun icon(image: Int, tint: Int) = ImageView(this).apply { setImageResource(image); imageTintList = ColorStateList.valueOf(tint) }
+    private fun icon(image: Int, tint: Int) = ImageView(this).apply { setImageResource(image); imageTintList = tint(tint); isDuplicateParentStateEnabled = true }
 
     private fun View.button(id: String, run: () -> Unit) {
         tag = id
         isFocusable = true
         isClickable = true
         background = focusable()
+        isDuplicateParentStateEnabled = false
         if (Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false
         setOnClickListener { run() }
         // El foco se nota de lejos: la tarjeta crece un poco y pasa por encima de las vecinas.
         setOnFocusChangeListener { v, focused ->
-            val grow = if (v.width > 0) 1f + dp(5).toFloat() / maxOf(v.width, v.height) else 1f
+            val grow = if (v.width > 0) 1f + dp(6).toFloat() / maxOf(v.width, v.height) else 1f
             v.animate().scaleX(if (focused) grow else 1f).scaleY(if (focused) grow else 1f)
                 .translationZ(if (focused) dp(6).toFloat() else 0f).setDuration(130).start()
         }
     }
 
-    private fun focusable() = StateListDrawable().apply {
-        addState(intArrayOf(android.R.attr.state_focused), shape(look.focus, look.ink, 3))
-        addState(intArrayOf(), shape(look.card, 0, 0))
+    /** La tarjeta con el foco se invierte: fondo claro y letra oscura, o al revés. */
+    private fun focusable(fill: Int = look.card, edge: Int = look.edge) = StateListDrawable().apply {
+        addState(intArrayOf(android.R.attr.state_focused), shape(look.ink, look.ink, 1))
+        addState(intArrayOf(), shape(fill, edge, 1))
     }
+
+    /** Para lo que no puede invertirse: las cámaras y el QR. */
+    private fun ring() = StateListDrawable().apply {
+        addState(intArrayOf(android.R.attr.state_focused), shape(0, look.ok, 3))
+        addState(intArrayOf(), shape(0, 0, 0))
+    }
+
+    /** Color que se invierte junto con la tarjeta. */
+    private fun tint(color: Int) = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(look.ground, color))
 
     private fun shape(fill: Int, edge: Int, width: Int): Drawable = GradientDrawable().apply {
         cornerRadius = dp(7).toFloat()
@@ -839,7 +1008,7 @@ class MainActivity : Activity() {
     private fun column() = line().apply { orientation = LinearLayout.VERTICAL }
 
     /** Sin recorte, para que la tarjeta con foco pueda crecer. */
-    private fun line() = LinearLayout(this).apply { clipChildren = false; clipToPadding = false }
+    private fun line() = LinearLayout(this).apply { isDuplicateParentStateEnabled = true; clipChildren = false; clipToPadding = false }
 
     private fun weighted(weight: Float) = LinearLayout.LayoutParams(0, WRAP_CONTENT, weight)
 
@@ -848,13 +1017,14 @@ class MainActivity : Activity() {
     private fun text(size: Float, color: Int, value: String = "", face: android.graphics.Typeface = look.regular) = TextView(this).apply {
         style(size, color, face)
         text = value
+        isDuplicateParentStateEnabled = true
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
     }
 
     private fun TextView.style(size: Float, color: Int, face: android.graphics.Typeface) {
         textSize = size * look.scale
-        setTextColor(color)
+        setTextColor(tint(color))
         typeface = face
         includeFontPadding = false
         setLineSpacing(0f, 1.1f)
@@ -869,6 +1039,10 @@ class MainActivity : Activity() {
         /** 31 puntos de 4 dp: 25 del código y 3 de margen a cada lado. */
         private const val SMALL_QR = 124
         private const val QUIET = 3
+        /** Dónde empieza lo que está debajo de la fila de apps, y cuánto miden la franja de Internet y la lista. */
+        private const val CONTENT_TOP = 132
+        private const val STRIP = 64
+        private const val ROWS = 7
         private const val FIRST = "first"
         private const val NEXT = "next"
         @Volatile var visible = false

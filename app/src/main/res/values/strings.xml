@@ -35,7 +35,7 @@
     <string name="metric_uptime">Activo</string>
     <string name="metric_cpu">CPU</string>
     <string name="metric_memory">Memoria</string>
-    <string name="metric_leases">Alquileres</string>
+    <string name="metric_leases">Clientes</string>
     <string name="type_mikrotik">Router MikroTik</string>
     <string name="type_adguard">Filtro DNS</string>
     <string name="type_ping">Ping</string>
@@ -124,6 +124,18 @@
     <string name="enter">Entrar</string>
     <string name="error_wrong_password">Contraseña incorrecta.</string>
     <string name="error_locked">Demasiados intentos. Espera un minuto.</string>
+    <string name="cameras_connecting">Conectando con las cámaras…</string>
+    <string name="cameras_down">Sin video de las cámaras. Reintentando…</string>
+    <string name="cameras_login">El servidor de video rechazó la clave.</string>
+    <string name="camera_number">Cámara %1$d</string>
+    <string name="camera_lost">Sin señal</string>
+    <string name="last_reading">Última lectura: %1$s</string>
+    <string-array name="demo_cameras">
+        <item>Entrada</item>
+        <item>Cochera</item>
+        <item>Patio</item>
+        <item>Sala</item>
+    </string-array>
     <plurals name="devices_down">
         <item quantity="one">%1$d equipo sin respuesta</item>
         <item quantity="many">%1$d equipos sin respuesta</item>

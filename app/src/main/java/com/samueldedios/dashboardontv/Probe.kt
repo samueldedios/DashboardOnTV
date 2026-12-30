@@ -42,6 +42,22 @@ object Probe {
     /** La causa distingue un certificado cambiado de un equipo apagado. */
     fun certChanged(e: IOException) = generateSequence<Throwable>(e) { it.cause }.take(8).any { it is ChangedCertificate }
 
+    /** Pregunta al servidor de video si acepta la clave, sin abrir las cámaras. */
+    fun cameras(server: CameraServer) {
+        val uri = java.net.URI(server.address)
+        val answer = try {
+            java.net.Socket().use { s ->
+                s.connect(java.net.InetSocketAddress(uri.host, uri.port), 4_000)
+                s.soTimeout = 4_000
+                val key = base64("tv:${server.pass}".toByteArray())
+                s.getOutputStream().write("OPTIONS ${server.address}/mosaico RTSP/1.0\r\nCSeq: 1\r\nAuthorization: Basic $key\r\n\r\n".toByteArray())
+                s.getInputStream().bufferedReader().readLine().orEmpty()
+            }
+        } catch (e: java.io.IOException) { throw Fail("camera_down") }
+        if (!answer.startsWith("RTSP/")) throw Fail("camera_down")
+        if (" 401" in answer) throw Fail("camera_login")
+    }
+
     /** Desde un millón se abrevia: en la tarjeta no caben tantas cifras. */
     fun count(value: Long): String = if (value < 1_000_000) NumberFormat.getIntegerInstance().format(value)
         else NumberFormat.getNumberInstance().apply { maximumFractionDigits = 2 }.format(value / 1e6) + " M"

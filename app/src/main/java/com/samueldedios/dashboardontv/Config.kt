@@ -108,6 +108,7 @@ data class Config(
     val homepage: Server = Server("homepage"),
     val ha: Server = Server("ha"),
     val screens: List<Screen> = emptyList(),
+    val cameras: CameraServer = CameraServer(),
 ) {
     /** Los servidores en uso. Pueden ser los dos a la vez. */
     val active get() = listOf(ha, homepage).filter { it.on }
@@ -162,7 +163,8 @@ data class Config(
         .put("devices", JSONArray(devices.map { d ->
             deviceJson(d).put("pass", if (d.pass.isEmpty()) "" else seal(d.pass)).put("cert", d.cert)
         }))
-        .put("homepage", serverJson(homepage, seal)).put("ha", serverJson(ha, seal)).put("screens", screensJson(screens)).toString()
+        .put("homepage", serverJson(homepage, seal)).put("ha", serverJson(ha, seal)).put("screens", screensJson(screens))
+        .put("cameras", JSONObject().put("address", cameras.address).put("pass", if (cameras.pass.isEmpty()) "" else seal(cameras.pass))).toString()
 
     private fun serverJson(h: Server, seal: (String) -> String) = JSONObject().put("on", h.on).put("address", h.address).put("every", h.every)
         .put("pass", if (h.pass.isEmpty()) "" else seal(h.pass)).put("cert", h.cert)
@@ -177,7 +179,7 @@ data class Config(
         private val BASIC = setOf("ping", "service")
         val TYPES = setOf("mikrotik", "adguard", "qbittorrent", "ping", "port")
         val GROUPS = setOf("network", "devices")
-        val SECTIONS = setOf("inputs", "apps", "network", "devices")
+        val SECTIONS = setOf("inputs", "apps", "cameras", "network", "devices")
         private val OPTIONS = mapOf(
             "font" to setOf("manrope", "inter", "lexend", "outfit", "sans"),
             "size" to setOf("small", "medium", "large"),
@@ -215,6 +217,7 @@ data class Config(
                 server("homepage", root.optJSONObject("homepage"), open), server("ha", root.optJSONObject("ha"), open),
                 root.optJSONArray("screens")?.let { a -> List(a.length()) { a.getJSONObject(it) } }.orEmpty()
                     .map { Screen(it.getString("name"), it.getString("address"), it.getString("mac")) },
+                root.optJSONObject("cameras")?.run { CameraServer(getString("address"), getString("pass").let { if (it.isEmpty()) "" else open(it) }) } ?: CameraServer(),
             )
         }
 
@@ -297,6 +300,7 @@ class ConfigApi(
                 .put("devices", JSONArray(store.config.devices.map { d ->
                     Config.deviceJson(d).put("hasPass", d.pass.isNotEmpty()).put("state", state(d.id))
                 }))
+                .put("cameras", JSONObject().put("address", store.config.cameras.address).put("hasPass", store.config.cameras.pass.isNotEmpty()))
                 .put("homepage", serverJson(store.config.homepage)).put("ha", serverJson(store.config.ha)).toString()
             "POST settings" -> store.update { c ->
                 val s = c.settings
@@ -346,6 +350,18 @@ class ConfigApi(
                     place == "auto" -> c.with(h.copy(places = h.places - id))
                     place != "none" && place !in Config.GROUPS -> c
                     else -> c.with(h.copy(places = h.places + (id to place)))
+                }
+            }
+            "POST cameras" -> {
+                val old = store.config.cameras
+                val raw = form["address"].orEmpty().trim().removePrefix("rtsp://")
+                if (raw.isEmpty()) store.update { c -> c.copy(cameras = CameraServer()) }
+                else {
+                    val address = "rtsp://" + Config.address("port", if (":" in raw) raw else "$raw:8554")
+                    // Si cambia la dirección, la clave guardada no se envía al servidor nuevo.
+                    val next = CameraServer(address, form["pass"].orEmpty().ifEmpty { if (address == old.address) old.pass else "" })
+                    Probe.cameras(next)
+                    store.update { c -> c.copy(cameras = next) }
                 }
             }
             "POST screen" -> {

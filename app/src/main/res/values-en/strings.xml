@@ -34,7 +34,7 @@
     <string name="metric_uptime">Uptime</string>
     <string name="metric_cpu">CPU</string>
     <string name="metric_memory">Memory</string>
-    <string name="metric_leases">Leases</string>
+    <string name="metric_leases">Clients</string>
     <string name="type_mikrotik">MikroTik router</string>
     <string name="type_adguard">DNS filter</string>
     <string name="type_ping">Ping</string>
@@ -123,6 +123,18 @@
     <string name="enter">Enter</string>
     <string name="error_wrong_password">Wrong password.</string>
     <string name="error_locked">Too many attempts. Wait one minute.</string>
+    <string name="cameras_connecting">Connecting to the cameras…</string>
+    <string name="cameras_down">No camera video. Retrying…</string>
+    <string name="cameras_login">The video server rejected the password.</string>
+    <string name="camera_number">Camera %1$d</string>
+    <string name="camera_lost">No signal</string>
+    <string name="last_reading">Last reading: %1$s</string>
+    <string-array name="demo_cameras">
+        <item>Entrance</item>
+        <item>Garage</item>
+        <item>Patio</item>
+        <item>Living room</item>
+    </string-array>
     <plurals name="devices_down">
         <item quantity="one">%1$d device not responding</item>
         <item quantity="other">%1$d devices not responding</item>

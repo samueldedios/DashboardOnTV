@@ -98,6 +98,29 @@ class PanelTest {
         assertEquals(0x0F.toByte(), packet[101])
     }
 
+    @Test fun guardaElServidorDeVideoSoloSiAceptaLaClave() {
+        val server = java.net.ServerSocket(0)
+        kotlin.concurrent.thread(isDaemon = true) {
+            while (true) server.accept().use { s ->
+                val lines = generateSequence(s.getInputStream().bufferedReader()::readLine).takeWhile { it.isNotEmpty() }.toList()
+                val ok = lines.any { it == "Authorization: Basic " + java.util.Base64.getEncoder().encodeToString("tv:buena".toByteArray()) }
+                s.getOutputStream().write("RTSP/1.0 ${if (ok) "200 OK" else "401 Unauthorized"}\r\n\r\n".toByteArray())
+            }
+        }
+        val address = "127.0.0.1:${server.localPort}"
+        fun save(pass: String, to: String = address) = api.handle("POST cameras", mapOf("address" to to, "pass" to pass))
+        assertEquals("camera_login", assertThrows(Fail::class.java) { save("mala") }.code)
+        assertEquals("", store.config.cameras.address)
+        save("buena"); save("")
+        assertEquals(CameraServer("rtsp://$address", "buena"), store.config.cameras)
+        assertFalse(api.handle("GET config", emptyMap())!!.contains("buena"))
+        assertFalse(saved.contains("buena"))
+        assertEquals(store.config, Config.parse(saved) { it.reversed() })
+        assertEquals("camera_down", assertThrows(Fail::class.java) { save("buena", "127.0.0.1:1") }.code)
+        save("", ""); assertEquals(CameraServer(), store.config.cameras)
+        server.close()
+    }
+
     /** El asistente guarda la dirección solo si allí responde el servidor elegido. */
     @Test fun elAsistenteEncuentraElServidor() {
         FakeHttp { r -> if (r.path == "/manifest.json") Triple(200, """{"name":"Home Assistant"}""", "") else Triple(200, "up", "") }.use { server ->

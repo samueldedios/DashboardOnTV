@@ -27,6 +27,7 @@ data class Reading(
 /** Consulta cada equipo a su ritmo, solo mientras el panel está en pantalla. */
 class Monitor(private val store: Store, private val client: Source, private val probe: (DeviceConfig) -> Reading) {
     private val readings = ConcurrentHashMap<String, Pair<DeviceConfig, Reading>>()
+    private val seen = ConcurrentHashMap<String, Long>()
     private val due: MutableMap<String, Long> = ConcurrentHashMap() // con el tipo general: el de Java 8 falla en Android 6
     private val busy = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
     private var clock: ScheduledExecutorService? = null
@@ -80,6 +81,9 @@ class Monitor(private val store: Store, private val client: Source, private val 
 
     /** Si el panel no está en pantalla, no deja una conexión abierta. */
     @Synchronized fun rest() { if (clock == null) client.close() }
+
+    /** Cuándo se leyó este equipo por última vez, en milisegundos; 0 si todavía no. */
+    fun seen(id: String) = seen[id] ?: 0L
 
     fun refresh(id: String) { due.remove(id) }
 
@@ -153,6 +157,7 @@ class Monitor(private val store: Store, private val client: Source, private val 
                         val result = try { read(d) } catch (e: Exception) { Reading(State.ERROR, error = "unknown") }
                         if (Thread.currentThread().isInterrupted) return@execute
                         readings[d.id] = d to result
+                        if (result.state != State.STALE) seen[d.id] = System.currentTimeMillis()
                         if (d.cert.isEmpty() && result.cert.isNotEmpty()) store.update { c ->
                             c.copy(devices = c.devices.map { if (it == d) it.copy(cert = result.cert) else it })
                         }

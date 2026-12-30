@@ -31,10 +31,10 @@
     <string name="metric_queries">Consultas</string>
     <string name="metric_blocked">Bloqueadas</string>
     <string name="metric_latency">Latência</string>
-    <string name="metric_uptime">Ativo</string>
+    <string name="metric_uptime">Ligado</string>
     <string name="metric_cpu">CPU</string>
     <string name="metric_memory">Memória</string>
-    <string name="metric_leases">Concessões</string>
+    <string name="metric_leases">Clientes</string>
     <string name="type_mikrotik">Roteador MikroTik</string>
     <string name="type_adguard">Filtro DNS</string>
     <string name="type_ping">Ping</string>
@@ -123,6 +123,18 @@
     <string name="enter">Entrar</string>
     <string name="error_wrong_password">Senha incorreta.</string>
     <string name="error_locked">Muitas tentativas. Aguarde um minuto.</string>
+    <string name="cameras_connecting">Conectando às câmeras…</string>
+    <string name="cameras_down">Sem vídeo das câmeras. Tentando de novo…</string>
+    <string name="cameras_login">O servidor de vídeo recusou a senha.</string>
+    <string name="camera_number">Câmera %1$d</string>
+    <string name="camera_lost">Sem sinal</string>
+    <string name="last_reading">Última leitura: %1$s</string>
+    <string-array name="demo_cameras">
+        <item>Entrada</item>
+        <item>Garagem</item>
+        <item>Pátio</item>
+        <item>Sala</item>
+    </string-array>
     <plurals name="devices_down">
         <item quantity="one">%1$d aparelho sem resposta</item>
         <item quantity="many">%1$d aparelhos sem resposta</item>

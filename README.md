@@ -140,6 +140,14 @@ En MikroTik usa un usuario de solo lectura con las políticas `read` y `rest-api
 
 El panel solo consulta los equipos mientras está en pantalla.
 
+### Cámaras
+
+La TV muestra cuatro cámaras a la izquierda del inicio, en un solo video que arma tu servidor. Prepáralo con la sección "Cámaras" de la [guía del servidor](homeassistant/README.md). Después, en **Configurar**, tarjeta **Cámaras**, escribe su dirección y la clave del video.
+
+Con el control, elige una cámara y presiona OK para verla en toda la pantalla; Atrás vuelve. Si el video se corta, la TV lo avisa y reintenta sola. El video no tiene sonido.
+
+A la derecha, los equipos que no responden van siempre primero. OK abre el detalle de cada uno, solo para mirar.
+
 ## Control remoto web
 
 1. Apunta la cámara al código QR que está siempre arriba a la derecha en las pantallas de DashboardOnTV. Si cuesta leerlo de lejos, acércate o ábrelo en grande con OK. Sin cámara, el QR grande muestra la dirección y el PIN.

@@ -19,6 +19,9 @@ class Look(context: Context, val settings: Settings) {
     val near = if (dark) 0xFF11151B.toInt() else 0xFFCFD8E1.toInt()
     val card = if (dark) 0xDB262B34.toInt() else 0xF2FFFFFF.toInt()
     val focus = if (dark) 0xFF434D5C.toInt() else 0xFFDCE6F2.toInt()
+    /** Tarjeta de un equipo que no responde. */
+    val alarm = if (dark) 0xFF4A1D28.toInt() else 0xFFFCE4E8.toInt()
+    val edge = if (dark) 0xFF363D48.toInt() else 0xFFCBD3DD.toInt()
     val ink = if (dark) 0xFFF1F3F5.toInt() else 0xFF161B22.toInt()
     val dim = if (dark) 0xFFB4BBC6.toInt() else 0xFF4A5462.toInt()
     val ok = if (dark) 0xFF34D399.toInt() else 0xFF0B7A55.toInt()

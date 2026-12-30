@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Muestra cuatro cámaras simuladas en un Android TV emulado, con el mismo servidor de video de la guía.
+name: Prueba de cámaras
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop, inicio-camaras]
+    paths:
+      - app/src/main/java/com/samueldedios/dashboardontv/Camera.kt
+      - homeassistant/compose.yaml
+      - homeassistant/camaras/**
+      - tools/probar_camaras.sh
+      - tools/comparar_zona.py
+      - .github/workflows/camaras.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: camaras-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  camaras:
+    name: Android TV, API ${{ matrix.api }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [30, 34]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - run: ./gradlew assembleDebug
+      - run: pip install --quiet --break-system-packages pillow==12.0.0
+      - name: Permitir la aceleración del emulador
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: ${{ matrix.api }}
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          script: bash tools/probar_camaras.sh app/build/outputs/apk/debug/app-debug.apk prueba
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: camaras-${{ matrix.api }}
+          path: |
+            prueba/*.png
+            prueba/*.xml
+          if-no-files-found: ignore
+          retention-days: 7
