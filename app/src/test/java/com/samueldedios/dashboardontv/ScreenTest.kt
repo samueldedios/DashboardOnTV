@@ -110,9 +110,9 @@ class ScreenTest {
         Panel.get(activity).api.handle("POST homepage", mapOf("kind" to "ha", "address" to address, "pass" to System.getenv("HA_TOKEN").orEmpty()))
         repeat(8) { settle() }
         shot(activity, "home-assistant")
-        assertEquals(null, Panel.get(activity).monitor.problem)
+        assertEquals(null, Panel.get(activity).monitor.problem("ha"))
         // El servidor deja de responder: quedan los últimos datos en gris.
-        Monitor::class.java.getDeclaredMethod("report", String::class.java).apply { isAccessible = true }.invoke(Panel.get(activity).monitor, "ha_down")
+        Monitor::class.java.getDeclaredMethod("report", String::class.java, String::class.java).apply { isAccessible = true }.invoke(Panel.get(activity).monitor, "ha", "ha_down")
         repeat(4) { settle() }
         shot(activity, "sin-servidor")
         Panel.get(activity).store.update { com.samueldedios.dashboardontv.Config() }

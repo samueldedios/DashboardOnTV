@@ -593,14 +593,19 @@ class MainActivity : Activity() {
 
     private fun refreshNotice(down: Int) {
         val notice = notice ?: return
-        val server = panel.store.config.server
-        val name = getString(if (server.kind == "ha") R.string.home_assistant else R.string.homepage)
+        val servers = panel.store.config.active
+        val failed = servers.filter { panel.monitor.problem(it.kind) != null }
+        val name = getString(if (failed.firstOrNull()?.kind == "homepage") R.string.homepage else R.string.home_assistant)
+        val answered = failed.firstOrNull()?.let { panel.monitor.answered(it.kind) } ?: 0L
+        val fallen = resources.getQuantityString(R.plurals.devices_down, down, down) to look.bad
         val (message, color) = when {
             demo() -> getString(R.string.demo_data) to look.warn
             panel.monitor.fallback -> getString(R.string.server_fallback, name) to look.warn
-            server.on && panel.monitor.problem != null -> (if (panel.monitor.answered == 0L) getString(R.string.server_problem, name)
-                else getString(R.string.server_stale, name, DateFormat.getTimeFormat(this).format(panel.monitor.answered))) to look.warn
-            down > 0 -> resources.getQuantityString(R.plurals.devices_down, down, down) to look.bad
+            // Mientras otro servidor responda, importa más qué equipos cayeron.
+            down > 0 && failed.size < servers.size -> fallen
+            failed.isNotEmpty() -> (if (answered == 0L) getString(R.string.server_problem, name)
+                else getString(R.string.server_stale, name, DateFormat.getTimeFormat(this).format(answered))) to look.warn
+            down > 0 -> fallen
             else -> "" to 0
         }
         notice.visibility = if (message.isEmpty()) View.GONE else View.VISIBLE

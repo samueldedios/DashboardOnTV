@@ -103,7 +103,7 @@ class HomepageTest {
         assertEquals("no repite consultas antes de tiempo", seen, requests.size)
         http.close()
         monitor.refresh("hp:Red local/Internet"); wait { monitor.fallback }
-        assertEquals("homepage_down", monitor.problem)
+        assertEquals("homepage_down", monitor.problem("homepage"))
         assertEquals(listOf("Directo"), monitor.devices().map { it.name })
         api.handle("POST homepage/source", mapOf("on" to "false"))
         assertFalse(monitor.fallback)
@@ -112,7 +112,7 @@ class HomepageTest {
     @Test fun abreLaConfiguracionAnterior() {
         val old = org.json.JSONObject(Config().toJson { it }).apply { remove("homepage") }.toString()
         assertEquals(Server(), Config.parse(old) { it }.homepage)
-        assertNull(monitor.problem)
+        assertNull(monitor.problem("homepage"))
     }
 
     /** Con HOMEPAGE_REAL=dirección se prueba contra un Homepage de verdad. */

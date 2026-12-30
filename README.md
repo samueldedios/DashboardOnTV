@@ -98,13 +98,18 @@ adb uninstall com.samueldedios.dashboardontv
 
 En la TV, elige **Control en el celular** y apunta la cámara al código. Entra a **Configurar** con el usuario administrador. Hay tres orígenes de datos.
 
+Home Assistant y Homepage pueden funcionar a la vez:
+
+- Un equipo que esté en ambos, con el mismo nombre o el único de su clase en cada uno, se muestra una sola vez, con la fuente que da más datos. En **Configurar** puedes separarlo.
+- Si un servidor deja de responder, el otro sigue. Los equipos repetidos se leen del que funciona y los demás conservan su último dato, en gris.
+
 ### Desde Home Assistant (recomendado)
 
 [Home Assistant](https://www.home-assistant.io/) vigila los equipos y avisa cada cambio por una sola conexión, abierta solo mientras el panel está en pantalla. La [guía](homeassistant/README.md) explica cómo instalarlo en Proxmox, qué integraciones agregar y cómo crear el token de solo lectura de la TV.
 
 - Reconoce Proxmox (nodos, máquinas virtuales y contenedores), MikroTik, AdGuard Home, Portainer, qBittorrent, cámaras ONVIF, Ping y otras integraciones, y los sensores propios llamados `Panel <tarjeta> <medida>`.
 - La tarjeta de Internet muestra la última hora de descarga y subida.
-- Si Home Assistant deja de responder, quedan los últimos datos en gris, con su hora. Si agregaste equipos en la consulta directa, se muestran esos.
+- Si Home Assistant deja de responder, quedan los últimos datos en gris, con su hora. Si ningún servidor responde y agregaste equipos en la consulta directa, se muestran esos.
 
 Probado con Home Assistant 2026.12.4 y equipos simulados.
 

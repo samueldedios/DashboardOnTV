@@ -11,6 +11,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -156,11 +157,12 @@ class HomeAssistantTest {
 
     @Test fun mantieneUnaConexionYRecibeLosCambios() {
         connect()
-        monitor.start(); wait { monitor.reading(service("MikroTik Router").id).state == State.OK }
+        monitor.start(); wait { monitor.devices().all { monitor.reading(it.id).state != State.WAITING } }
+        Thread.sleep(300) // termina de leer la lista
         val asked = ha.requests.size
         ha.push("sensor.r1_cpu", "93")
         wait { monitor.reading(service("MikroTik Router").id).metrics.any { it.value == "93 %" } }
-        assertEquals("no volvió a preguntar", asked, ha.requests.size)
+        assertEquals("no volvió a preguntar", emptyList<String>(), ha.requests.drop(asked).map { it.getString("type") })
         assertEquals(1, ha.connections.size)
         monitor.stop(); wait { ha.connections.isEmpty() }
     }
@@ -172,7 +174,7 @@ class HomeAssistantTest {
         val port = ha.port
         ha.stop(200)
         wait { monitor.reading(id).state == State.STALE }
-        assertEquals("ha_down", monitor.problem)
+        assertEquals("ha_down", monitor.problem("ha"))
         assertEquals("8 %", monitor.reading(id).metrics.first { it.label == "cpu" }.value)
         val old = ha
         ha = FakeHa(port).also { n -> for (i in 0 until old.devices.length()) n.devices.put(old.devices.get(i)); for (i in 0 until old.entities.length()) n.entities.put(old.entities.get(i)); n.states.putAll(old.states) }.begin()
@@ -192,14 +194,56 @@ class HomeAssistantTest {
         assertEquals("el token guardado no viaja a otra dirección", "ha_login", code { api.handle("POST homepage", mapOf("kind" to "ha", "address" to "http://localhost:${ha.port}")) })
     }
 
-    @Test fun soloUnServidorQuedaActivo() {
+    private val broken = """{"error":{"message":"HTTP Error","data":{"error":{"rawError":{"code":"ECONNREFUSED"}}}}}"""
+    private fun homepage() = FakeHttp { r ->
+        when {
+            r.path == "/api/services" -> Triple(200, """[{"name":"Red","services":[
+                {"name":"Mikrotik  router","widgets":[{"type":"mikrotik","index":0}]},{"name":"Bloqueador","widgets":[{"type":"adguard","index":0}]},
+                {"name":"NVR","widgets":[{"type":"mikrotik","index":0}]},{"name":"Camara Principal","ping":"1.1.1.1"},{"name":"Nextcloud","ping":"1.1.1.2"}]}]""", "")
+            r.path.startsWith("/api/ping") -> Triple(200, """{"alive":true,"time":12.4}""", "")
+            "endpoint=system" in r.path -> Triple(200, """{"cpu-load":"55","free-memory":"900","total-memory":"1000","uptime":"1w2d3h"}""", "")
+            else -> Triple(500, broken, "")
+        }
+    }
+
+    @Test fun uneLosDosServidoresSinRepetir() {
+        homepage().use { web ->
+            connect()
+            api.handle("POST homepage", mapOf("kind" to "homepage", "address" to "127.0.0.1:${web.port}"))
+            assertTrue(store.config.ha.on && store.config.homepage.on)
+            fun names() = monitor.devices().map { it.name }
+            assertEquals("un ping de Home Assistant deja el lugar al widget de Homepage",
+                listOf("Internet", "AdGuard Home", "MikroTik Router", "NAS Asustor", "web", "dns", "local", "Cámara principal", "NVR", "Nextcloud"), names())
+            assertEquals("hp:Red/NVR", monitor.devices().first { it.name == "NVR" }.id)
+            val twin = "hp:Red/Camara Principal"
+            api.handle("POST homepage/place", mapOf("id" to twin, "place" to "devices"))
+            assertTrue("si el usuario los quiere separados, salen los dos", "Camara Principal" in names())
+            api.handle("POST homepage/place", mapOf("id" to twin, "place" to "auto"))
+            assertFalse("Camara Principal" in names())
+            assertEquals(store.config, Config.parse(store.config.toJson { it.reversed() }) { it.reversed() })
+            api.handle("POST homepage/source", mapOf("kind" to "ha", "on" to "false"))
+            assertEquals(5, names().size)
+        }
+    }
+
+    @Test fun laCaidaDeUnServidorNoAfectaAlOtro() {
+        val web = homepage()
         connect()
-        store.update { it.with(it.homepage.copy(on = true, address = "http://a")) }
-        assertFalse(store.config.ha.on)
-        api.handle("POST homepage/source", mapOf("kind" to "ha", "on" to "true"))
-        assertTrue(store.config.ha.on && !store.config.homepage.on)
-        api.handle("POST homepage/source", mapOf("kind" to "ha", "on" to "false"))
-        assertFalse(store.config.server.on)
+        api.handle("POST homepage", mapOf("kind" to "homepage", "address" to "127.0.0.1:${web.port}"))
+        fun of(name: String) = monitor.devices().first { it.name == name }
+        fun state(name: String) = monitor.reading(of(name).id)
+        monitor.start(); wait { state("MikroTik Router").state == State.OK && state("Nextcloud").state == State.OK && state("web").state == State.STOPPED }
+        assertEquals("8 %", state("MikroTik Router").metrics.first { it.label == "cpu" }.value)
+        ha.stop(200)
+        wait { of("MikroTik Router").id.startsWith("hp:") && state("MikroTik Router").state == State.OK }
+        assertEquals("el repetido se lee del que sigue en pie", "55 %", state("MikroTik Router").metrics.first { it.label == "cpu" }.value)
+        wait { state("web").state == State.STALE }
+        assertEquals(State.OK, state("Nextcloud").state)
+        assertNull(monitor.problem("homepage"))
+        assertFalse(monitor.fallback)
+        web.close()
+        monitor.refresh("hp:Red/Nextcloud"); wait { monitor.problem("homepage") == "homepage_down" }
+        assertEquals("ha_down", monitor.problem("ha"))
     }
 
     /** Con HA_REAL=dirección y HA_TOKEN se prueba contra un Home Assistant de verdad. */

@@ -2,6 +2,7 @@
 package com.samueldedios.dashboardontv
 
 import java.net.URI
+import java.text.Normalizer
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
@@ -62,6 +63,9 @@ data class Service(
         else -> "devices"
     }
 
+    /** El nombre sin mayúsculas, tildes ni signos, para compararlo. */
+    val plain get() = Normalizer.normalize(name, Normalizer.Form.NFD).filter { it.isLetterOrDigit() }.lowercase()
+
     private companion object {
         val NETWORK = setOf("mikrotik", "adguard", "pihole", "opnsense", "pfsense", "unifi", "omada", "openwrt", "technitium", "fritzbox", "internet", "router", "node", "nas")
         val PLAIN = setOf("ping", "service")
@@ -90,6 +94,9 @@ data class Server(
         .map { DeviceConfig(it.id, it.name, it.kind, address, every = every, group = place(it)) }
 
     companion object {
+        /** El servidor al que pertenece un equipo; vacío si la TV lo consulta directamente. */
+        fun owner(id: String) = when { id.startsWith("ha:") -> "ha"; id.startsWith("hp:") -> "homepage"; else -> "" }
+
         /** Fallas del propio servidor, no de un equipo. */
         val ERRORS = setOf("homepage_down", "homepage_login", "homepage_host", "homepage_cert", "not_homepage", "ha_down", "ha_login", "ha_cert", "not_ha")
     }
@@ -102,14 +109,52 @@ data class Config(
     val ha: Server = Server("ha"),
     val screens: List<Screen> = emptyList(),
 ) {
-    /** El servidor en uso; si ninguno está activo, uno apagado. */
-    val server get() = if (ha.on) ha else homepage
+    /** Los servidores en uso. Pueden ser los dos a la vez. */
+    val active get() = listOf(ha, homepage).filter { it.on }
 
     fun server(kind: String) = if (kind == "ha") ha else homepage
 
-    /** Guarda un servidor. Solo uno queda activo. */
-    fun with(s: Server) = if (s.kind == "ha") copy(ha = s, homepage = if (s.on) homepage.copy(on = false) else homepage)
-        else copy(homepage = s, ha = if (s.on) ha.copy(on = false) else ha)
+    fun with(s: Server) = if (s.kind == "ha") copy(ha = s) else copy(homepage = s)
+
+    /** Equipos que parecen estar en los dos servidores: el que sobra y el que se muestra. */
+    val twins: Map<String, String> by lazy(::pair)
+
+    /** Los que se unen en una sola tarjeta. Si el usuario eligió una sección para el que sobra, se muestran los dos. */
+    val joined: Map<String, String> by lazy { twins.filterKeys { it !in ha.places && it !in homepage.places } }
+
+    /** Lo que se muestra cuando no responden los servidores [down]: un equipo repetido se lee del que sigue en pie. */
+    fun shown(down: Set<String>): List<DeviceConfig> {
+        val spare = joined.entries.associate { it.value to it.key }
+        val all = active.flatMap { it.devices }.associateBy { it.id }
+        return all.values.filter { it.id !in joined }.map { d ->
+            val other = spare[d.id]?.let(all::get)
+            if (other == null || Server.owner(d.id) !in down || Server.owner(other.id) in down) d
+            else other.copy(name = d.name, group = d.group)
+        }
+    }
+
+    private fun pair(): Map<String, String> {
+        if (!ha.on || !homepage.on) return emptyMap()
+        fun visible(h: Server) = h.services.filter { it.readable && h.place(it) != "none" }
+        val mine = visible(ha)
+        val theirs = visible(homepage)
+        val free = mine.toMutableList()
+        val found = LinkedHashMap<String, String>()
+        fun join(a: Service, b: Service) {
+            free -= a
+            // Un ping de Home Assistant dice menos que un widget de Homepage; en lo demás, Home Assistant sabe más.
+            if (b.kind != "service" && a.type in BASIC) found[a.id] = b.id else found[b.id] = a.id
+        }
+        val rest = theirs.filter { b ->
+            val a = free.find { it.plain == b.plain && (b.kind == "service" || it.type == b.kind || it.type in BASIC) }
+            if (a != null) join(a, b)
+            a == null
+        }
+        // Con otro nombre, pero es el único de su clase en cada servidor.
+        for (b in rest) if (b.kind != "service" && theirs.count { it.kind == b.kind } == 1)
+            mine.filter { it.type == b.kind && it.group.startsWith(b.kind, true) }.singleOrNull()?.takeIf { it in free }?.let { join(it, b) }
+        return found
+    }
 
     /** [seal] cifra la contraseña antes de guardarla. */
     fun toJson(seal: (String) -> String): String = JSONObject()
@@ -128,6 +173,8 @@ data class Config(
         }))
 
     companion object {
+        /** Equipos de Home Assistant de los que solo se sabe si responden. */
+        private val BASIC = setOf("ping", "service")
         val TYPES = setOf("mikrotik", "adguard", "qbittorrent", "ping", "port")
         val GROUPS = setOf("network", "devices")
         val SECTIONS = setOf("inputs", "apps", "network", "devices")
@@ -236,10 +283,11 @@ class ConfigApi(
     private fun state(id: String) = monitor.reading(id).let { it.error ?: it.state.name.lowercase() }
 
     private fun serverJson(h: Server) = JSONObject().put("on", h.on).put("address", h.address).put("every", h.every).put("hasPass", h.pass.isNotEmpty())
-        .put("problem", monitor.problem?.takeIf { h.on } ?: JSONObject.NULL).put("fallback", h.on && monitor.fallback)
+        .put("problem", monitor.problem(h.kind)?.takeIf { h.on } ?: JSONObject.NULL).put("fallback", h.on && monitor.fallback)
         .put("services", JSONArray(h.services.map { s ->
             JSONObject().put("id", s.id).put("group", s.group).put("name", s.name).put("readable", s.readable)
                 .put("place", h.place(s)).put("state", state(s.id))
+                .put("twin", store.config.twins[s.id]?.let(Server::owner) ?: JSONObject.NULL).put("joined", s.id in store.config.joined)
         }))
 
     fun handle(route: String, form: Map<String, String>): String? {
@@ -292,7 +340,13 @@ class ConfigApi(
                 val id = form["id"].orEmpty()
                 val place = form["place"].orEmpty()
                 val h = listOf(c.homepage, c.ha).find { h -> h.services.any { it.id == id } }
-                if (h == null || place != "none" && place !in Config.GROUPS) c else c.with(h.copy(places = h.places + (id to place)))
+                when {
+                    h == null -> c
+                    // Vuelve a unir un equipo que está en los dos servidores.
+                    place == "auto" -> c.with(h.copy(places = h.places - id))
+                    place != "none" && place !in Config.GROUPS -> c
+                    else -> c.with(h.copy(places = h.places + (id to place)))
+                }
             }
             "POST screen" -> {
                 val name = form["name"].orEmpty().trim().take(40).ifEmpty { throw Fail("need_name") }
