@@ -3,7 +3,7 @@ name: Pruebas
 
 on:
   push:
-    branches: [develop]
+    branches: [develop, main]
   pull_request:
     branches: [main]
 
@@ -47,3 +47,65 @@ jobs:
           path: app/build/reports/tests/
           if-no-files-found: ignore
           retention-days: 7
+
+  # Cada cambio de la app en develop o main sale como una versión que las TV instalan solas.
+  publicar:
+    name: Publicar versión
+    needs: pruebas
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Decidir si hay algo que publicar
+        id: decidir
+        env:
+          KEYSTORE: ${{ secrets.FIRMA_KEYSTORE }}
+          RAMA: ${{ github.ref_name }}
+          # El número crece con cada ejecución, en las dos ramas. Si se renombra este archivo vuelve
+          # a 1 y las TV dejarían de actualizarse: habría que subir la base.
+          NUMERO: ${{ github.run_number }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then
+            echo "::warning::Falta el secreto FIRMA_KEYSTORE: no se publica la versión."
+            exit 0
+          fi
+          if [ "$RAMA" = main ]; then sufijo=; patron='^v[0-9.]+$'; else sufijo=-dev; patron='^v[0-9.]+-dev$'; fi
+          anterior=$(git tag -l 'v*' | grep -E "$patron" | sort -t. -k3 -n | tail -1 || true)
+          if [ -n "$anterior" ] && git diff --quiet "$anterior" HEAD -- app gradle '*.gradle.kts' gradle.properties; then
+            echo "La app no cambió desde $anterior."
+            exit 0
+          fi
+          { echo "publicar=si"; echo "sufijo=$sufijo"; echo "numero=$((NUMERO + 100))"; echo "anterior=$anterior"; } >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: steps.decidir.outputs.publicar
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Compilar, firmar y publicar
+        if: steps.decidir.outputs.publicar
+        env:
+          KEYSTORE: ${{ secrets.FIRMA_KEYSTORE }}
+          FIRMA_CLAVE: ${{ secrets.FIRMA_CLAVE }}
+          FIRMA_ARCHIVO: ${{ runner.temp }}/firma.keystore
+          NUMERO: ${{ steps.decidir.outputs.numero }}
+          SUFIJO: ${{ steps.decidir.outputs.sufijo }}
+          ANTERIOR: ${{ steps.decidir.outputs.anterior }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf %s "$KEYSTORE" | base64 -d > "$FIRMA_ARCHIVO"
+          ./gradlew --no-daemon assembleRelease -Pnumero="$NUMERO" -Psufijo="$SUFIJO"
+          rm "$FIRMA_ARCHIVO"
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          apk=app/build/outputs/apk/release/app-release.apk
+          "$tools/apksigner" verify --print-certs "$apk"
+          version=$("$tools/aapt2" dump badging "$apk" | sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p")
+          mv "$apk" "dashboardontv-$version.apk"
+          if [ -n "$ANTERIOR" ]; then git log --no-merges --format='- %s' "$ANTERIOR..HEAD" > notas.md; else git log -1 --format='- %s' > notas.md; fi
+          gh release create "v$version" "dashboardontv-$version.apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "DashboardOnTV $version" --notes-file notas.md ${SUFIJO:+--prerelease}

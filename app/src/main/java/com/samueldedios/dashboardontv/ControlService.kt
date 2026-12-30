@@ -39,6 +39,7 @@ class ControlService : Service(), Backend {
         web = WebServer(this, prefs.getStringSet("tokens", emptySet())!!) { prefs.edit().putStringSet("tokens", it).apply() }
         runCatching { web.start(8787..8797); port = web.port }
         thread { runCatching { remote.connect() } }
+        Updater.get(this).start()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
@@ -55,6 +56,7 @@ class ControlService : Service(), Backend {
             "POST key" -> key(form["key"].orEmpty(), form["phase"].orEmpty())
             "POST pair" -> remote.startPairing()
             "POST pair/finish" -> remote.finishPairing(form["code"].orEmpty().trim())
+            "GET update", "POST update" -> return Updater.get(this).handle(route, form)
             else -> return Panel.get(this).api.handle(route, form)
         }
         return """{"ok":true}"""

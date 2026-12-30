@@ -75,6 +75,8 @@
     <string name="type_vm">Máquina virtual</string>
     <string name="type_container">Contêineres</string>
     <string name="type_camera">Câmera</string>
+    <string name="update_found">Nova versão %1$s. Instalando…</string>
+    <string name="update_done">O DashboardOnTV foi atualizado para a versão %1$s</string>
     <plurals name="devices_down">
         <item quantity="one">%1$d aparelho sem resposta</item>
         <item quantity="many">%1$d aparelhos sem resposta</item>

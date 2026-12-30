@@ -68,6 +68,14 @@ class ScreenTest {
         api.handle("POST settings", mapOf("theme" to "dark", "font" to "manrope", "size" to "medium"))
         settle()
         assertEquals("conserva el foco", "app:com.example.netflix/Main", root.findFocus()?.tag)
+        // El aviso de versión nueva se quita solo a los tres segundos y no toma el foco.
+        Updater::class.java.getDeclaredMethod("popup", String::class.java).apply { isAccessible = true }
+            .invoke(Updater.get(activity), activity.getString(R.string.update_found, "0.7.103-dev"))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(2900))
+        assertNotNull(root.findViewWithTag<View>("update")); shot(activity, "aviso")
+        assertEquals("app:com.example.netflix/Main", root.findFocus()?.tag)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
+        assertEquals(null, root.findViewWithTag<View>("update"))
         root.findViewWithTag<View>("all").performClick(); settle(); shot(activity, "apps")
         root.findViewWithTag<View>("first").performClick(); settle()
         root.findViewWithTag<View>("setup").performClick(); settle(); shot(activity, "configurar")

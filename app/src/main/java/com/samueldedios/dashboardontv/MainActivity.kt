@@ -85,6 +85,7 @@ class MainActivity : Activity() {
         render()
         load()
         main.post(tick)
+        Updater.get(this).shown(this)
     }
 
     override fun onPause() {

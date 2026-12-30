@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Instala una versión en un Android TV emulado y comprueba que se actualiza sola a la siguiente.
+name: Prueba de actualización
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop, 'actualizacion-**']
+    paths:
+      - app/src/main/java/com/samueldedios/dashboardontv/Updater.kt
+      - app/src/main/AndroidManifest.xml
+      - app/build.gradle.kts
+      - tools/probar_actualizacion.sh
+      - tools/publicaciones_simuladas.py
+      - .github/workflows/actualizacion.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: actualizacion-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  actualizar:
+    name: Android TV, API ${{ matrix.api }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # 30 (Android 11) pide confirmar; 31 (Android 12) y 34 (Android 14) no.
+        api: [30, 31, 34]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - name: Compilar dos versiones con una firma temporal
+        env:
+          FIRMA_ARCHIVO: ${{ runner.temp }}/firma.keystore
+          FIRMA_CLAVE: temporal
+        run: |
+          keytool -genkeypair -keystore "$FIRMA_ARCHIVO" -storepass temporal -alias dashboardontv -keyalg RSA -dname CN=prueba
+          mkdir -p prueba
+          for n in 101 102; do
+            ./gradlew assembleRelease -Pnumero=$n -Psufijo=-dev -Ppublicaciones=http://10.0.2.2:8000/releases
+            cp app/build/outputs/apk/release/app-release.apk prueba/$n.apk
+          done
+          ./gradlew --stop
+      - name: Permitir la aceleración del emulador
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: ReactiveCircus/android-emulator-runner@e93c997dcab69054e999e3924af3d21c4a736e13 # v2.9.0
+        with:
+          api-level: ${{ matrix.api }}
+          target: android-tv
+          arch: x86
+          profile: tv_1080p
+          disable-animations: false
+          script: bash tools/probar_actualizacion.sh prueba ${{ matrix.api }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: actualizacion-${{ matrix.api }}
+          path: prueba/*.png
+          if-no-files-found: ignore
+          retention-days: 7

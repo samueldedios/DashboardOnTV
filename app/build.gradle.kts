@@ -9,8 +9,23 @@ android {
         applicationId = "com.samueldedios.dashboardontv"
         minSdk = 23
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.6"
+        // Al publicar, GitHub Actions pasa el número: 0.7.103 o 0.7.103-dev. Siempre crece, en las dos ramas.
+        val number = providers.gradleProperty("numero").orNull
+        versionCode = number?.toInt() ?: 7
+        versionName = "0.7" + (number?.let { ".$it" } ?: "") + providers.gradleProperty("sufijo").getOrElse("")
+        buildConfigField("String", "RELEASES", "\"${providers.gradleProperty("publicaciones")
+            .getOrElse("https://api.github.com/repos/samueldedios/DashboardOnTV/releases")}\"")
+    }
+    buildFeatures.buildConfig = true
+    // La clave de firma nunca va en el repositorio. Sin ella, la versión release queda sin firmar.
+    System.getenv("FIRMA_ARCHIVO")?.let { path ->
+        val key = signingConfigs.create("publicar") {
+            storeFile = file(path)
+            storePassword = System.getenv("FIRMA_CLAVE")
+            keyAlias = "dashboardontv"
+            keyPassword = System.getenv("FIRMA_CLAVE")
+        }
+        buildTypes.getByName("release").signingConfig = key
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
