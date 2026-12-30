@@ -20,7 +20,11 @@ tap() {
     [ -n "$at" ] && break
     sleep 1
   done
-  if [ -z "$at" ]; then echo "No aparece: $1"; shot error; return 1; fi
+  if [ -z "$at" ]; then
+    echo "No aparece: $1. En pantalla:"
+    grep -oE '(text|content-desc)="[^"]+"' "$dir/ui.xml" || true
+    resumed; adb logcat -d -b crash | tail -20; shot error; return 1
+  fi
   # shellcheck disable=SC2086
   adb shell input tap $at
 }
@@ -28,7 +32,8 @@ tap() {
 adb install "$dir/101.apk"
 adb shell appops set $app REQUEST_INSTALL_PACKAGES allow
 adb shell cmd package set-home-activity --user 0 $app/.MainActivity
-adb shell settings put secure show_ime_with_hard_keyboard 0
+# Sin teclado en pantalla: taparía los campos y aquí se escribe por adb.
+for ime in $(adb shell ime list -s | tr -d '\r'); do adb shell ime disable "$ime"; done
 adb shell am start -W -n $app/.MainActivity
 [ "$(version)" = 101 ]
 
