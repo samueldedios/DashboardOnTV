@@ -7,8 +7,6 @@ import android.app.ActivityManager
 import android.app.role.RoleManager
 import android.content.Intent
 import android.content.res.ColorStateList
-import android.graphics.Bitmap
-import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
@@ -49,7 +47,6 @@ import android.widget.ScrollView
 import android.widget.TextClock
 import android.widget.TextView
 import android.widget.Toast
-import io.nayuki.qrcodegen.QrCode
 import java.util.Locale
 import kotlin.concurrent.thread
 
@@ -81,7 +78,7 @@ class MainActivity : Activity() {
     private var notice: TextView? = null
     private var address: TextView? = null
     private var diagnostics: TextView? = null
-    private var code: ImageView? = null
+    private var code: CodeView? = null
     private var coded = ""
 
     private val tick = object : Runnable {
@@ -229,15 +226,18 @@ class MainActivity : Activity() {
         }
         val list = if (cameras) devices - internet.toSet() else devices.filter { it.group != "network" }
         val rows = if (look.scale > 1.3f) ROWS - 1 else ROWS
-        // El QR es más alto que la fila de apps: la lista empieza más abajo que las cámaras.
-        val top = CONTENT_TOP + 28
-        val space = height - dp(top + 24)
-        placeList(list(list, (space - dp(5) * (rows - 1)) / rows), right, space, Gravity.END, top)
+        val space = height - dp(CONTENT_TOP + 24)
+        placeList(list(list, (space - dp(5) * (rows - 1)) / rows), right, space, Gravity.END, CONTENT_TOP)
         place(column().apply {
             addView(header(), LinearLayout.LayoutParams(MATCH_PARENT, dp(38)))
             addView(launchRow("inputs" !in hidden, "apps" !in hidden))
         }, screen.widthPixels - dp(80 + SMALL_QR + 14), WRAP_CONTENT, Gravity.TOP or Gravity.START, 24)
-        place(smallCode().apply { button("setup") { go(Page.PHONE) }; background = ring() }, dp(SMALL_QR + 2 * RING), dp(SMALL_QR + 2 * RING), Gravity.TOP or Gravity.END, 24 - RING).also { (stage.getChildAt(stage.childCount - 1).layoutParams as FrameLayout.LayoutParams).rightMargin = dp(40 - RING) }
+        place(smallCode().apply {
+            button("setup") { go(Page.PHONE) }
+            onFocusChangeListener = null // el QR no cambia de tamaño; lo marca el borde
+            background = ring()
+            setPadding(dp(RING), dp(RING), dp(RING), dp(RING)) // el fondo trae su propio margen
+        }, dp(SMALL_QR + 2 * RING), dp(SMALL_QR + 2 * RING), Gravity.TOP or Gravity.END, 24 - RING).also { (stage.getChildAt(stage.childCount - 1).layoutParams as FrameLayout.LayoutParams).rightMargin = dp(40 - RING) }
         return stage
     }
 
@@ -348,8 +348,8 @@ class MainActivity : Activity() {
             addView(it, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
         }
         addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-        addView(icon(R.drawable.ic_phone, look.dim), LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(5) })
-        addView(text(11f, look.dim, getString(R.string.phone_title)))
+        addView(icon(R.drawable.ic_phone, look.ok), LinearLayout.LayoutParams(dp(15), dp(15)).apply { marginEnd = dp(5) })
+        addView(text(11.5f, look.ink, getString(R.string.phone_title), look.bold))
     }
 
     /** Entradas y apps comparten una fila; si no caben, se desplaza con el foco. */
@@ -389,8 +389,8 @@ class MainActivity : Activity() {
     /** El QR que está siempre a la vista: sin el control de la TV, el celular hace de control. */
     private fun smallCode() = FrameLayout(this).apply {
         setPadding(dp(RING), dp(RING), dp(RING), dp(RING))
-        address = text(12f, look.dim).also { it.maxLines = 3; it.gravity = Gravity.CENTER; addView(it, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
-        code = ImageView(context).also { it.contentDescription = getString(R.string.phone_title); addView(it, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
+        address = text(11f, look.dim).also { it.maxLines = 4; it.gravity = Gravity.CENTER; addView(it, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
+        code = CodeView(context).also { it.contentDescription = getString(R.string.phone_title); addView(it, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
     }
 
     /** Agrega el QR en la esquina; no se mueve al desplazar el contenido. */
@@ -559,7 +559,7 @@ class MainActivity : Activity() {
     }
 
     private fun LinearLayout.withCode(side: LinearLayout.() -> Unit) = addView(line().apply {
-        code = ImageView(context).apply { contentDescription = getString(R.string.phone_title) }.also {
+        code = CodeView(context).apply { contentDescription = getString(R.string.phone_title) }.also {
             addView(it, LinearLayout.LayoutParams(dp(QR), dp(QR)).apply { marginEnd = dp(36) })
         }
         addView(column().apply(side), weighted(1f))
@@ -855,12 +855,7 @@ class MainActivity : Activity() {
         val view = code ?: return
         if (link == coded) return
         coded = link
-        val qr = QrCode.encodeText(link, QrCode.Ecc.LOW) // sube sola la corrección si entra en el mismo tamaño
-        // Cada punto se amplía sin suavizar; el margen blanco es parte del código.
-        val size = qr.size + 2 * QUIET
-        val image = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        for (y in 0 until size) for (x in 0 until size) image.setPixel(x, y, if (qr.getModule(x - QUIET, y - QUIET)) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
-        view.setImageDrawable(BitmapDrawable(resources, image).apply { setFilterBitmap(false); setAntiAlias(false) })
+        view.show(link)
     }
 
     private fun color(state: State) = when (state) { State.OK -> look.ok; State.WAITING, State.STOPPED, State.STALE -> look.off; else -> look.bad }
@@ -1041,9 +1036,8 @@ class MainActivity : Activity() {
         private const val COLUMNS = 6
         private const val WIDTH = 880
         private const val QR = 330
-        /** 31 puntos de 4 dp: 25 del código y 3 de margen a cada lado. */
-        private const val SMALL_QR = 124
-        private const val QUIET = 3
+        /** 25 puntos de 3 dp y el margen. Mide lo mismo que el reloj y la fila de apps juntos. */
+        private const val SMALL_QR = 100
         /** Marco del foco alrededor de las cámaras y del QR. */
         private const val RING = 5
         /** Dónde empieza lo que está debajo de la fila de apps, y cuánto miden la franja de Internet y la lista. */

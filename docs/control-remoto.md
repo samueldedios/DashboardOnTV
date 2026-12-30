@@ -2,7 +2,7 @@
 
 [Volver a la portada](../README.md)
 
-1. Apunta la cámara al código QR que está siempre arriba a la derecha en las pantallas de DashboardOnTV. Si cuesta leerlo de lejos, acércate o ábrelo en grande con OK. Sin cámara, el QR grande muestra la dirección y el PIN.
+1. Apunta la cámara al código QR que está siempre arriba a la derecha en las pantallas de DashboardOnTV. Se lee desde cerca de 1 m en una pantalla de 21 pulgadas y 2,5 m en una de 55 (calculado con una cámara simulada, sin zoom). Desde más lejos, usa el zoom del celular o ábrelo en grande con OK. Sin cámara, el QR grande muestra la dirección y el PIN.
    Para no escanear otra vez, agrega la página a la pantalla de inicio del celular. Conviene reservar la IP de la TV en el router: si cambia, el acceso directo deja de abrir. En algunos celulares el acceso directo pide el PIN la primera vez.
 2. Pulsa "Mostrar código en la TV" y escribe el código de seis caracteres. Solo se hace una vez.
 
