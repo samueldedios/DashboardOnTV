@@ -1,0 +1,23 @@
+<resources>
+    <string name="control_service">Controle remoto web ativo</string>
+    <string name="home_service">DashboardOnTV: botão Início</string>
+    <string name="home_service_desc">Abre o DashboardOnTV ao pressionar o botão Início e executa as teclas enviadas pelo controle web. Não lê o conteúdo da tela nem guarda as teclas pressionadas.</string>
+    <string name="web_title">Controle remoto web</string>
+    <string name="web_starting">Iniciando a página web…</string>
+    <string name="web_no_network">Conecte o aparelho à rede para usar o controle web.</string>
+    <string name="web_open">Abra %1$s no celular ou no computador.  PIN: %2$s</string>
+    <string name="diagnostics">Diagnóstico</string>
+    <string name="inputs">Entradas</string>
+    <string name="apps">Apps instalados</string>
+    <string name="set_home">Definir como início</string>
+    <string name="enable_home_key">Ativar botão Início</string>
+    <string name="settings">Configurações</string>
+    <string name="no_inputs">Este aparelho não expõe entradas HDMI. Isso é normal em um TV box.</string>
+    <string name="diag_device">Aparelho: %1$s, Android %2$s (API %3$d)</string>
+    <string name="diag_home">Launcher inicial: %1$s</string>
+    <string name="diag_home_unset">não definido</string>
+    <string name="diag_key_on">Captura do botão Início: ativa</string>
+    <string name="diag_key_off">Captura do botão Início: inativa</string>
+    <string name="diag_inputs">Entradas detectadas: %1$d</string>
+    <string name="cannot_open">Este aparelho não permite abrir: %1$s</string>
+</resources>

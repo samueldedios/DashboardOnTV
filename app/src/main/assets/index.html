@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DashboardOnTV</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}
+body{margin:0;background:#14171c;color:#e5e7eb;font:16px system-ui,sans-serif}
+main{max-width:420px;margin:0 auto;padding:16px}
+h1{font-size:18px;margin:4px 0}p{color:#b6bcc6;margin:6px 0 14px}
+button,input{font:inherit;color:inherit;background:#262a31;border:1px solid #3a4150;border-radius:10px;min-height:52px;width:100%}
+input{padding:0 14px;margin-bottom:10px;text-align:center;letter-spacing:.2em}
+button{cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+button:active{background:#3a4150}button:focus-visible{outline:2px solid #10b981}
+button:disabled{opacity:.35;cursor:default}
+select{font:inherit;color:inherit;background:#262a31;border:1px solid #3a4150;border-radius:10px;min-height:44px;padding:0 10px}header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.fila{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px}
+.cruz button{min-height:72px;font-size:22px}.ok{background:#0f7a57;border-color:#10b981;font-weight:600}
+#lista{display:grid;grid-template-columns:1fr 1fr;gap:10px}#aviso{color:#fca5a5;min-height:24px}
+[hidden]{display:none!important}
+</style></head><body><main>
+<header><h1 id="equipo">DashboardOnTV</h1><select id="idioma" data-a="idioma"><option value="es">Español</option><option value="en">English</option><option value="pt">Português</option></select></header><div id="aviso" role="alert"></div>
+<form id="ingreso" hidden><p data-t="pin"></p>
+<input id="pin" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="PIN"><button data-t="entrar"></button></form>
+<div id="panel" hidden>
+<form id="vinculo" hidden><p data-t="vinculo"></p>
+<button type="button" id="pedir" data-t="pedir"></button>
+<div id="paso2" hidden><p></p><input id="codigo" maxlength="6" autocomplete="off" autocapitalize="characters" data-a="codigo"><button id="vincular" data-t="vincular"></button></div><p></p></form>
+<p id="basico" data-t="basico" hidden></p>
+<div class="fila"><button data-k="encender" data-t="encender"></button><button data-k="entradas" data-t="entradas"></button><button data-k="menu" data-t="menu"></button></div>
+<div class="fila cruz"><i></i><button data-k="arriba" data-r data-a="arriba">▲</button><i></i>
+<button data-k="izquierda" data-r data-a="izquierda">◀</button><button data-k="ok" data-l class="ok">OK</button><button data-k="derecha" data-r data-a="derecha">▶</button>
+<button data-k="atras" data-t="atras"></button><button data-k="abajo" data-r data-a="abajo">▼</button><button data-k="inicio" data-t="inicio"></button></div>
+<div class="fila"><button data-k="volmenos" data-r data-t="volmenos"></button><button data-k="mudo" data-t="mudo"></button><button data-k="volmas" data-r data-t="volmas"></button>
+<button data-k="retroceder" data-a="retroceder">⏪</button><button data-k="pausa" data-a="pausa">⏯</button><button data-k="avanzar" data-a="avanzar">⏩</button>
+<button data-k="canalmenos" data-t="canalmenos"></button><i></i><button data-k="canalmas" data-t="canalmas"></button></div>
+<h1 data-t="lista"></h1><div id="lista"></div></div>
+</main><script>
+const $=id=>document.getElementById(id);
+const T={
+es:{pin:'Escribe el PIN que aparece en la pantalla de inicio de la TV.',entrar:'Entrar',vinculo:'Vincula el control una sola vez. La TV mostrará un código de seis caracteres.',pedir:'Mostrar código en la TV',codigo:'Código de la TV',vincular:'Vincular',basico:'Este equipo no ofrece el servicio de control remoto de Google. Solo funcionan las teclas activas.',lista:'Entradas y apps',idioma:'Idioma',
+encender:'Encender',entradas:'Entradas',menu:'Menú',arriba:'Arriba',abajo:'Abajo',izquierda:'Izquierda',derecha:'Derecha',atras:'Atrás',inicio:'Inicio',volmas:'Vol +',volmenos:'Vol −',mudo:'Silencio',retroceder:'Retroceder',pausa:'Reproducir o pausar',avanzar:'Avanzar',canalmas:'Canal +',canalmenos:'Canal −',
+e:{offline:'No hay conexión con la TV.',need_pin:'Ingresa el PIN.',wrong_pin:'PIN incorrecto.',locked:'Demasiados intentos. Espera un minuto.',no_service:'Este equipo no ofrece el servicio de control remoto de Google.',not_paired:'Falta vincular el control remoto.',wrong_code:'El código no coincide con el de la TV.',need_code:'Primero pide un código nuevo.',tv_rejected:'La TV rechazó el vínculo. Pide un código nuevo.',tv_timeout:'La TV no respondió a tiempo.',app_missing:'Esa app ya no está instalada.',need_home_key:'Para abrir apps desde aquí, activa el botón Inicio en la TV.',unknown:'No se pudo completar la acción.'}},
+en:{pin:'Enter the PIN shown on the TV home screen.',entrar:'Enter',vinculo:'Pair the remote once. The TV will show a six-character code.',pedir:'Show code on the TV',codigo:'Code from the TV',vincular:'Pair',basico:'This device does not have Google’s remote control service. Only the active keys work.',lista:'Inputs and apps',idioma:'Language',
+encender:'Power',entradas:'Inputs',menu:'Menu',arriba:'Up',abajo:'Down',izquierda:'Left',derecha:'Right',atras:'Back',inicio:'Home',volmas:'Vol +',volmenos:'Vol −',mudo:'Mute',retroceder:'Rewind',pausa:'Play or pause',avanzar:'Fast forward',canalmas:'Channel +',canalmenos:'Channel −',
+e:{offline:'Cannot reach the TV.',need_pin:'Enter the PIN.',wrong_pin:'Wrong PIN.',locked:'Too many attempts. Wait one minute.',no_service:'This device does not have Google’s remote control service.',not_paired:'The remote is not paired yet.',wrong_code:'The code does not match the one on the TV.',need_code:'Request a new code first.',tv_rejected:'The TV rejected the pairing. Request a new code.',tv_timeout:'The TV did not respond in time.',app_missing:'That app is no longer installed.',need_home_key:'To open apps from here, enable the Home button on the TV.',unknown:'The action could not be completed.'}},
+pt:{pin:'Digite o PIN que aparece na tela inicial da TV.',entrar:'Entrar',vinculo:'Vincule o controle uma única vez. A TV mostrará um código de seis caracteres.',pedir:'Mostrar código na TV',codigo:'Código da TV',vincular:'Vincular',basico:'Este aparelho não tem o serviço de controle remoto do Google. Só funcionam as teclas ativas.',lista:'Entradas e apps',idioma:'Idioma',
+encender:'Ligar',entradas:'Entradas',menu:'Menu',arriba:'Para cima',abajo:'Para baixo',izquierda:'Esquerda',derecha:'Direita',atras:'Voltar',inicio:'Início',volmas:'Vol +',volmenos:'Vol −',mudo:'Mudo',retroceder:'Retroceder',pausa:'Reproduzir ou pausar',avanzar:'Avançar',canalmas:'Canal +',canalmenos:'Canal −',
+e:{offline:'Sem conexão com a TV.',need_pin:'Digite o PIN.',wrong_pin:'PIN incorreto.',locked:'Muitas tentativas. Aguarde um minuto.',no_service:'Este aparelho não tem o serviço de controle remoto do Google.',not_paired:'O controle ainda não foi vinculado.',wrong_code:'O código não coincide com o da TV.',need_code:'Peça um novo código primeiro.',tv_rejected:'A TV recusou o vínculo. Peça um novo código.',tv_timeout:'A TV não respondeu a tempo.',app_missing:'Esse app não está mais instalado.',need_home_key:'Para abrir apps daqui, ative o botão Início na TV.',unknown:'Não foi possível concluir a ação.'}}};
+let idioma=[localStorage.idioma,...(navigator.languages||[]).map(l=>l.slice(0,2))].find(l=>T[l])||'en';
+function traducir(){document.documentElement.lang=$('idioma').value=idioma;
+  document.querySelectorAll('[data-t]').forEach(x=>x.textContent=T[idioma][x.dataset.t]);
+  document.querySelectorAll('[data-a]').forEach(x=>x.setAttribute('aria-label',T[idioma][x.dataset.a]))}
+$('idioma').onchange=()=>{localStorage.idioma=idioma=$('idioma').value;$('aviso').textContent='';traducir()};traducir();
+let token=localStorage.token||'';
+async function api(ruta,datos){
+  let r;try{r=await fetch('/api/'+ruta,{method:datos?'POST':'GET',headers:{'X-Token':token},body:datos?new URLSearchParams(datos):undefined})}
+  catch(e){throw Error('offline')}
+  const j=await r.json();if(r.status==401){$('panel').hidden=true;$('ingreso').hidden=false}
+  if(!r.ok)throw Error(j.error);return j}
+const avisar=e=>{$('aviso').textContent=e?(T[idioma].e[e.message]||T[idioma].e.unknown):''};
+const intentar=f=>async e=>{e&&e.preventDefault&&e.preventDefault();avisar();try{await f()}catch(x){avisar(x)}};
+async function cargar(){
+  const s=await api('status');$('ingreso').hidden=true;$('panel').hidden=false;$('equipo').textContent=s.equipo;
+  $('vinculo').hidden=s.control!='vincular';$('basico').hidden=s.control!='no';
+  document.querySelectorAll('[data-k]').forEach(b=>b.disabled=!s.teclas.includes(b.dataset.k));
+  $('lista').replaceChildren(...(await api('apps')).map(a=>{const b=document.createElement('button');b.textContent=a.nombre;b.onclick=intentar(()=>api('launch',{id:a.id}));return b}))}
+$('ingreso').onsubmit=intentar(async()=>{token=(await api('login',{pin:$('pin').value})).token;localStorage.token=token;await cargar()});
+$('pedir').onclick=intentar(async()=>{await api('pair',{a:1});$('paso2').hidden=false;$('codigo').value='';$('codigo').focus()});
+$('vinculo').onsubmit=intentar(async()=>{await api('pair/finish',{code:$('codigo').value});$('paso2').hidden=true;await cargar()});
+// Las teclas salen en orden, una por vez.
+let cola=Promise.resolve();
+const tecla=(k,phase='')=>cola=cola.then(()=>api('key',{key:k,phase})).then(()=>avisar(),avisar);
+document.querySelectorAll('[data-k]').forEach(b=>{
+  const k=b.dataset.k;let t,largo=false,abajo=false;
+  b.oncontextmenu=e=>e.preventDefault();
+  b.onpointerdown=e=>{if(b.disabled||e.button)return;abajo=true;largo=false;b.setPointerCapture(e.pointerId);
+    if('r'in b.dataset){tecla(k);t=setTimeout(function rep(){tecla(k).then(()=>{if(abajo)t=setTimeout(rep,120)})},450)}
+    else if('l'in b.dataset)t=setTimeout(()=>{largo=true;tecla(k,'inicio')},500)};
+  const soltar=ok=>()=>{if(!abajo)return;abajo=false;clearTimeout(t);
+    if(largo)tecla(k,'fin');else if(ok&&!('r'in b.dataset))tecla(k)};
+  b.onpointerup=soltar(true);b.onpointercancel=soltar(false);
+  b.onclick=e=>{if(e.detail===0)tecla(k)}});
+if(token)intentar(cargar)();else $('ingreso').hidden=false;
+</script></body></html>

@@ -1,0 +1,24 @@
+<resources>
+    <string name="app_name" translatable="false">DashboardOnTV</string>
+    <string name="control_service">Web remote control active</string>
+    <string name="home_service">DashboardOnTV: Home button</string>
+    <string name="home_service_desc">Opens DashboardOnTV when you press the Home button and runs the keys you send from the web remote. It does not read the screen or store the keys you press.</string>
+    <string name="web_title">Web remote control</string>
+    <string name="web_starting">Starting the web page…</string>
+    <string name="web_no_network">Connect this device to the network to use the web remote.</string>
+    <string name="web_open">Open %1$s on your phone or computer.  PIN: %2$s</string>
+    <string name="diagnostics">Diagnostics</string>
+    <string name="inputs">Inputs</string>
+    <string name="apps">Installed apps</string>
+    <string name="set_home">Set as home</string>
+    <string name="enable_home_key">Enable Home button</string>
+    <string name="settings">Settings</string>
+    <string name="no_inputs">This device does not expose HDMI inputs. That is normal on a TV box.</string>
+    <string name="diag_device">Device: %1$s, Android %2$s (API %3$d)</string>
+    <string name="diag_home">Home launcher: %1$s</string>
+    <string name="diag_home_unset">not set</string>
+    <string name="diag_key_on">Home button capture: on</string>
+    <string name="diag_key_off">Home button capture: off</string>
+    <string name="diag_inputs">Inputs found: %1$d</string>
+    <string name="cannot_open">This device cannot open it: %1$s</string>
+</resources>
