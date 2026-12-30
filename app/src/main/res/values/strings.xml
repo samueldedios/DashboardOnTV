@@ -119,6 +119,11 @@
     <string name="update_done">DashboardOnTV se actualizó a la versión %1$s</string>
     <string name="install_updates">Instalar actualizaciones</string>
     <string name="install_updates_help">DashboardOnTV se actualiza desde GitHub sin preguntar en Android 12 o posterior.</string>
+    <string name="lock_title">Solo para el administrador</string>
+    <string name="lock_help">Escribe la contraseña de %1$s para ver el diagnóstico y repetir el asistente.</string>
+    <string name="enter">Entrar</string>
+    <string name="error_wrong_password">Contraseña incorrecta.</string>
+    <string name="error_locked">Demasiados intentos. Espera un minuto.</string>
     <plurals name="devices_down">
         <item quantity="one">%1$d equipo sin respuesta</item>
         <item quantity="many">%1$d equipos sin respuesta</item>

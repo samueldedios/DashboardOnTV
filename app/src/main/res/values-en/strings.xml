@@ -118,6 +118,11 @@
     <string name="update_done">DashboardOnTV was updated to version %1$s</string>
     <string name="install_updates">Install updates</string>
     <string name="install_updates_help">DashboardOnTV updates itself from GitHub without asking on Android 12 or later.</string>
+    <string name="lock_title">Administrator only</string>
+    <string name="lock_help">Enter the password for %1$s to see the diagnostics and repeat the setup.</string>
+    <string name="enter">Enter</string>
+    <string name="error_wrong_password">Wrong password.</string>
+    <string name="error_locked">Too many attempts. Wait one minute.</string>
     <plurals name="devices_down">
         <item quantity="one">%1$d device not responding</item>
         <item quantity="other">%1$d devices not responding</item>

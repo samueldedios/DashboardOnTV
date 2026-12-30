@@ -15,7 +15,7 @@ Un asistente en la TV pide cuatro cosas:
 3. **Usuario y contraseña** del administrador de la web.
 4. **Código QR** para terminar la configuración en el celular.
 
-Se puede repetir desde "Control en el celular", "Diagnóstico".
+Se puede repetir desde "Control en el celular", "Diagnóstico", con la contraseña de administrador.
 
 ### Qué permisos se dan en la TV y cuáles por ADB
 
