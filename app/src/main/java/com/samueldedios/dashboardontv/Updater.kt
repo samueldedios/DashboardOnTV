@@ -113,6 +113,8 @@ class Updater private constructor(private val app: Context) {
             }
         }
         val release = available ?: return
+        // El asistente inicial no se interrumpe: se retoma al terminarlo.
+        if (!asked && !Panel.get(app).store.config.settings.welcomed) return
         if (!asked && prefs.getString("tried", null) == release.name) return
         // Sin instalación silenciosa hace falta alguien frente a la TV para confirmar.
         if (!asked && !silent() && !MainActivity.visible) return
@@ -131,7 +133,7 @@ class Updater private constructor(private val app: Context) {
     /** Desde Android 12 una app puede actualizarse a sí misma sin preguntar, si es un origen de confianza. */
     private fun silent() = Build.VERSION.SDK_INT >= 31 && trusted()
 
-    private fun trusted() = Build.VERSION.SDK_INT < 26 || app.packageManager.canRequestPackageInstalls()
+    internal fun trusted() = Build.VERSION.SDK_INT < 26 || app.packageManager.canRequestPackageInstalls()
 
     @SuppressLint("RequestInstallPackagesPolicy")
     private fun install(release: Release) {
@@ -189,7 +191,7 @@ class Updater private constructor(private val app: Context) {
 
     /** Aviso de tres segundos. No toma el foco, así que se puede seguir usando el control. */
     private fun popup(message: String) = main.post {
-        val activity = screen.get()?.takeIf { MainActivity.visible && !it.isDestroyed } ?: return@post
+        val activity = screen.get()?.takeIf { MainActivity.visible && !it.isDestroyed && Panel.get(it).store.config.settings.welcomed } ?: return@post
         val look = Look(activity, Panel.get(activity).store.config.settings)
         fun dp(value: Int) = (value * activity.resources.displayMetrics.density).toInt()
         val view = TextView(activity).apply {

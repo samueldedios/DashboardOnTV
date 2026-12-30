@@ -2,7 +2,8 @@
 """Televisor simulado para probar TvRemote. Usa los mensajes de androidtvremote2 como implementación independiente.
 
 pip install androidtvremote2 && python tools/tv_simulada.py CARPETA
-Escribe en CARPETA el código de vínculo (codigo) y las teclas recibidas (teclas).
+Escribe en CARPETA el código de vínculo (codigo) y las teclas recibidas (teclas) y el texto (texto)
+Si existe el archivo "abrir", la siguiente tecla abre un cuadro de texto.
 """
 import hashlib, os, secrets, socket, ssl, sys, threading, time
 from cryptography import x509
@@ -99,6 +100,12 @@ def keys(raw):
         elif m.HasField("remote_ping_response"): assert m.remote_ping_response.val1 == 300
         elif m.HasField("remote_key_inject"):
             open(f"{d}/teclas", "a").write(f"{m.remote_key_inject.key_code}:{m.remote_key_inject.direction} ")
+            if os.path.exists(f"{d}/abrir"):
+                r.remote_ime_batch_edit.ime_counter = 7; r.remote_ime_batch_edit.field_counter = 3; send(s, r)
+        elif m.HasField("remote_ime_batch_edit"):
+            e = m.remote_ime_batch_edit
+            assert (e.ime_counter, e.field_counter) == (7, 3)
+            open(f"{d}/texto", "w").write(e.edit_info[0].text_field_status.value)
 
 def serve(port, handler):
     l = socket.create_server(("127.0.0.1", port))

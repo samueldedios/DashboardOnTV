@@ -15,16 +15,17 @@ import android.util.Base64
 import android.view.KeyEvent
 import java.net.Inet4Address
 import java.net.NetworkInterface
-import java.security.SecureRandom
 import kotlin.concurrent.thread
 
 /** Mantiene la web disponible mientras se usa otra app, para que el control remoto siga funcionando. */
 class ControlService : Service(), Backend {
     private val prefs by lazy { getSharedPreferences("control", Context.MODE_PRIVATE) }
     private val remote by lazy { TvRemote(identity(), { listOf("127.0.0.1") + addresses() }) }
+    private val power by lazy { Power(this) }
     private lateinit var web: WebServer
 
-    override val pin: String get() = pin(this)
+    override val access get() = Panel.get(this).access
+    override val open = setOf("GET status", "GET apps", "GET screens", "POST key", "POST text", "POST launch", "POST wake", "POST pair", "POST pair/finish")
 
     override fun onCreate() {
         super.onCreate()
@@ -36,7 +37,8 @@ class ControlService : Service(), Backend {
         val notification = builder.setSmallIcon(R.drawable.ic_launcher).setContentTitle(getString(R.string.control_service)).build()
         if (Build.VERSION.SDK_INT >= 34) startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         else startForeground(1, notification)
-        web = WebServer(this, prefs.getStringSet("tokens", emptySet())!!) { prefs.edit().putStringSet("tokens", it).apply() }
+        web = WebServer(this)
+        power.keepAwake(Panel.get(this).store.config.settings.standby)
         runCatching { web.start(8787..8797); port = web.port }
         thread { runCatching { remote.connect() } }
         Updater.get(this).start()
@@ -44,7 +46,7 @@ class ControlService : Service(), Backend {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
     override fun onBind(intent: Intent?): IBinder? = null
-    override fun onDestroy() { web.stop(); port = 0; super.onDestroy() }
+    override fun onDestroy() { power.keepAwake(false); web.stop(); port = 0; super.onDestroy() }
 
     override fun file(name: String): ByteArray = assets.open(name).use { it.readBytes() }
 
@@ -54,10 +56,18 @@ class ControlService : Service(), Backend {
             "GET apps" -> return apps()
             "POST launch" -> launch(form["id"].orEmpty())
             "POST key" -> key(form["key"].orEmpty(), form["phase"].orEmpty())
+            "POST text" -> remote.text(form["text"].orEmpty().take(500).ifEmpty { throw Fail("empty_text") })
+            "GET screens" -> return Config.screensJson(Panel.get(this).store.config.screens).toString()
+            "POST wake" -> {
+                val screen = Panel.get(this).store.config.screens.find { it.address == form["address"] }
+                Power.wakeOther(screen?.mac?.ifEmpty { null } ?: throw Fail("bad_mac"))
+            }
             "POST pair" -> remote.startPairing()
             "POST pair/finish" -> remote.finishPairing(form["code"].orEmpty().trim())
             "GET update", "POST update" -> return Updater.get(this).handle(route, form)
-            else -> return Panel.get(this).api.handle(route, form)
+            else -> return Panel.get(this).api.handle(route, form).also {
+                if (route == "POST settings") power.keepAwake(Panel.get(this).store.config.settings.standby)
+            }
         }
         return """{"ok":true}"""
     }
@@ -67,7 +77,7 @@ class ControlService : Service(), Backend {
             catch (e: TvRemote.NotPaired) { "vincular" }
             catch (e: Exception) { "no" }
         val keys = if (state == "listo") KEYS.keys else basicKeys()
-        return """{"equipo":${WebServer.quote("${Build.MANUFACTURER} ${Build.MODEL}")},"control":"$state","teclas":[${keys.joinToString(",") { "\"$it\"" }}]}"""
+        return """{"equipo":${WebServer.quote("${Build.MANUFACTURER} ${Build.MODEL}")},"encendida":${power.on},"control":"$state","teclas":[${keys.joinToString(",") { "\"$it\"" }}]}"""
     }
 
     private fun apps(): String {
@@ -107,7 +117,7 @@ class ControlService : Service(), Backend {
 
     /** Teclas posibles sin el servicio de Google, para TV box que no lo incluyen. */
     private fun basicKeys() = listOf("volmas", "volmenos", "mudo") +
-        (if (HomeKeyService.running) listOf("inicio", "atras") + (if (Build.VERSION.SDK_INT >= 33) listOf("arriba", "abajo", "izquierda", "derecha", "ok") else emptyList()) else emptyList())
+        (if (HomeKeyService.running) listOf("inicio", "atras") + (if (Build.VERSION.SDK_INT >= 28) listOf("encender") else emptyList()) + (if (Build.VERSION.SDK_INT >= 33) listOf("arriba", "abajo", "izquierda", "derecha", "ok") else emptyList()) else emptyList())
 
     private fun basicKey(name: String): Boolean {
         if (name !in basicKeys()) return false
@@ -116,6 +126,7 @@ class ControlService : Service(), Backend {
         when (name) {
             "volmas" -> volume(AudioManager.ADJUST_RAISE)
             "volmenos" -> volume(AudioManager.ADJUST_LOWER)
+            "encender" -> if (!power.on) power.wake() else return HomeKeyService.instance?.press(name) == true
             "mudo" -> volume(AudioManager.ADJUST_TOGGLE_MUTE)
             "inicio" -> show(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
             else -> return HomeKeyService.instance?.press(name) == true
@@ -144,20 +155,27 @@ class ControlService : Service(), Backend {
             "volmas" to KeyEvent.KEYCODE_VOLUME_UP, "volmenos" to KeyEvent.KEYCODE_VOLUME_DOWN, "mudo" to KeyEvent.KEYCODE_VOLUME_MUTE,
             "canalmas" to KeyEvent.KEYCODE_CHANNEL_UP, "canalmenos" to KeyEvent.KEYCODE_CHANNEL_DOWN,
             "retroceder" to KeyEvent.KEYCODE_MEDIA_REWIND, "pausa" to KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
-            "avanzar" to KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
-        )
+            "avanzar" to KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, "detener" to KeyEvent.KEYCODE_MEDIA_STOP,
+            "anterior" to KeyEvent.KEYCODE_MEDIA_PREVIOUS, "siguiente" to KeyEvent.KEYCODE_MEDIA_NEXT, "grabar" to KeyEvent.KEYCODE_MEDIA_RECORD,
+            "guia" to KeyEvent.KEYCODE_GUIDE, "info" to KeyEvent.KEYCODE_INFO, "ajustes" to KeyEvent.KEYCODE_SETTINGS,
+            "buscar" to KeyEvent.KEYCODE_SEARCH, "subtitulos" to KeyEvent.KEYCODE_CAPTIONS, "tv" to KeyEvent.KEYCODE_TV,
+            "ultimo" to KeyEvent.KEYCODE_LAST_CHANNEL, "borrar" to KeyEvent.KEYCODE_DEL, "enter" to KeyEvent.KEYCODE_ENTER,
+            "rojo" to KeyEvent.KEYCODE_PROG_RED, "verde" to KeyEvent.KEYCODE_PROG_GREEN,
+            "amarillo" to KeyEvent.KEYCODE_PROG_YELLOW, "azul" to KeyEvent.KEYCODE_PROG_BLUE,
+        ) + (0..9).associate { "$it" to KeyEvent.KEYCODE_0 + it }
 
         fun pin(context: Context): String {
             val prefs = context.getSharedPreferences("control", Context.MODE_PRIVATE)
-            return prefs.getString("pin", null) ?: "%06d".format(SecureRandom().nextInt(1_000_000)).also {
+            return prefs.getString("pin", null) ?: Access.newPin().also {
                 prefs.edit().putString("pin", it).apply()
             }
         }
 
-        fun addresses(): List<String> = runCatching {
+        /** Direcciones de la TV en la red local. Es una variable para poder dibujar las pantallas en las pruebas. */
+        var addresses: () -> List<String> = { runCatching {
             NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
                 .flatMap { it.inetAddresses.toList() }.filterIsInstance<Inet4Address>()
                 .filter { it.isSiteLocalAddress }.mapNotNull { it.hostAddress }
-        }.getOrDefault(emptyList())
+        }.getOrDefault(emptyList()) }
     }
 }

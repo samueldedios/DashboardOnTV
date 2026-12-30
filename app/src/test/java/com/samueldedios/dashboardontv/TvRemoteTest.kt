@@ -35,6 +35,13 @@ class TvRemoteTest {
         Thread.sleep(6000) // sobrevive a la señal de la TV
         tv.key(24)
         Thread.sleep(300)
-        assertEquals("19:3 23:1 23:2 24:3 ", File(dir, "teclas").readText())
+        assertEquals("no_text_field", assertThrows(Fail::class.java) { tv.text("antes") }.code)
+        File(dir, "abrir").writeText("") // la TV abre un cuadro de texto
+        tv.key(20)
+        Thread.sleep(300)
+        tv.text("Perú 2")
+        Thread.sleep(300)
+        assertEquals("Perú 2", File(dir, "texto").readText())
+        assertEquals("19:3 23:1 23:2 24:3 20:3 ", File(dir, "teclas").readText())
     }
 }

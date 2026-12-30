@@ -16,6 +16,15 @@ class Panel private constructor(context: Context) {
     private val prefs = context.getSharedPreferences("panel", Context.MODE_PRIVATE)
     val store = Store(load()) { prefs.edit().putString("config", it.toJson(Vault::seal)).apply() }
     private val client = Sources()
+    /** Los accesos a la web. Los comparten el servicio y el asistente inicial. */
+    val access = Access(object : Access.Memory {
+        private val control = context.getSharedPreferences("control", Context.MODE_PRIVATE)
+        override var pin get() = ControlService.pin(context); set(value) = control.edit().putString("pin", value).apply()
+        override var admin get() = control.getString("admin", "")!!; set(value) = control.edit().putString("admin", value).apply()
+        override var tokens: Set<String>
+            get() = control.getStringSet("tokens", emptySet())!!.toSet()
+            set(value) = control.edit().putStringSet("tokens", value).apply()
+    })
     val monitor = Monitor(store, client, Probe::run)
     val api = ConfigApi(store, monitor, client, Probe::run)
 

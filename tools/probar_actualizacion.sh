@@ -2,47 +2,68 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Uso: probar_actualizacion.sh carpeta api. La carpeta tiene 101.apk (instalada) y 102.apk (publicada).
 set -euo pipefail
-dir=$1 api=$2 app=com.samueldedios.dashboardontv
-python3 "$(dirname "$0")/publicaciones_simuladas.py" "$dir/102.apk" & server=$!
+dir=$1 api=$2 app=com.samueldedios.dashboardontv tools=$(dirname "$0")
+python3 "$tools/publicaciones_simuladas.py" "$dir/102.apk" & server=$!
 trap 'kill $server' EXIT
 
 version() { adb shell dumpsys package $app | sed -n 's/.*versionCode=\([0-9]*\).*/\1/p' | head -1; }
 shot() { adb exec-out screencap -p > "$dir/$1.png"; }
+resumed() { adb shell dumpsys activity activities | grep ResumedActivity || true; }
+
+# Toca el primer elemento de la pantalla que coincide con la expresión.
+tap() {
+  local at=
+  for _ in $(seq 15); do
+    adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
+    adb shell cat /sdcard/ui.xml > "$dir/ui.xml" || true
+    at=$(python3 "$tools/buscar_en_pantalla.py" "$dir/ui.xml" "$1")
+    [ -n "$at" ] && break
+    sleep 1
+  done
+  if [ -z "$at" ]; then echo "No aparece: $1"; shot error; return 1; fi
+  # shellcheck disable=SC2086
+  adb shell input tap $at
+}
 
 adb install "$dir/101.apk"
 adb shell appops set $app REQUEST_INSTALL_PACKAGES allow
 adb shell cmd package set-home-activity --user 0 $app/.MainActivity
+adb shell settings put secure show_ime_with_hard_keyboard 0
 adb shell am start -W -n $app/.MainActivity
 [ "$(version)" = 101 ]
-for i in 1 2 3 4 5 6; do shot "aviso-$i"; sleep 1; done
+
+# El asistente inicial. Mientras está abierto no debe instalarse nada.
+tap 'text="Next"'
+tap 'text="Later"'
+for field in 'User' 'Password' 'Repeat the password'; do
+  tap "content-desc=\"$field\""
+  sleep 1
+  if [ "$field" = User ]; then adb shell input text admin; else adb shell input text prueba1234; fi
+  sleep 1
+done
+shot asistente
+tap 'text="Create"'
+tap 'text="Finish"'
+[ "$(version)" = 101 ]
+# Al volver al panel, la app busca versiones.
+adb shell input keyevent KEYCODE_HOME
+for i in 1 2 3 4 5 6; do shot "aviso-$i"; done
 
 pedido=no
 for _ in $(seq 40); do
   [ "$(version)" = 102 ] && break
-  if [ $pedido = no ] && adb shell dumpsys activity activities | grep -E 'ResumedActivity' | grep -qi packageinstaller; then
+  if [ $pedido = no ] && resumed | grep -qi packageinstaller; then
     pedido=si
     sleep 2; shot confirmar
-    adb shell uiautomator dump /sdcard/ui.xml >/dev/null
-    adb shell cat /sdcard/ui.xml > "$dir/ui.xml"
-    # Toca el botón de instalar o actualizar por su posición.
-    read -r x y < <(python3 - "$dir/ui.xml" <<'P'
-import re, sys
-for node in re.findall(r"<node [^>]*>", open(sys.argv[1]).read()):
-    if re.search(r'text="(install|update)"', node, re.I):
-        a, b, c, d = map(int, re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node).groups())
-        print((a + c) // 2, (b + d) // 2)
-        break
-P
-)
-    adb shell input tap "$x" "$y"
+    tap 'text="(install|update)"'
   fi
   sleep 1
 done
 sleep 6; shot despues
 echo "API $api: versión $(version), confirmación pedida: $pedido"
-adb shell dumpsys activity activities | grep -E 'ResumedActivity' || true
+resumed
 adb logcat -d -b crash | tail -30
 [ "$(version)" = 102 ]
 # Android 11 o anterior siempre pregunta; desde Android 12, nunca.
 if [ "$api" -ge 31 ]; then [ $pedido = no ]; else [ $pedido = si ]; fi
-adb shell dumpsys activity activities | grep -E 'ResumedActivity' | grep -q $app
+resumed | grep -q $app

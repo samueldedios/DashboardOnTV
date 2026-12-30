@@ -2,9 +2,29 @@
 
 Launcher minimalista para televisores TCL, Google TV, Android TV y TV box (Android 6 o posterior).
 
-Demo 0.7, en español, inglés y portugués. La pantalla de inicio reúne las entradas HDMI que el equipo expone, las apps instaladas y el estado de la red y los equipos. Desde el celular o la PC se configura todo y se usa un control remoto web con PIN.
+Demo 0.7, en español, inglés y portugués. La pantalla de inicio reúne las entradas HDMI que el equipo expone, las apps instaladas y el estado de la red y los equipos. Desde el celular se usa un control remoto web, y con el usuario administrador se configura todo.
 
 La primera vez muestra **datos de ejemplo**, con un aviso en pantalla. Se apagan al conectar Home Assistant u Homepage, o al agregar el primer equipo real.
+
+## Primer inicio
+
+Un asistente en la TV pide cuatro cosas:
+
+1. **Permisos.** Abre la pantalla de la TV donde se concede cada uno.
+2. **Servidor.** La dirección de Home Assistant u Homepage. El token se pega después desde el celular.
+3. **Usuario y contraseña** del administrador de la web.
+4. **Código QR** para terminar la configuración en el celular.
+
+Se puede repetir desde "Control en el celular", "Diagnóstico".
+
+### Qué permisos se dan en la TV y cuáles por ADB
+
+| Permiso | Desde la TV | Si la TV no lo permite |
+|---|---|---|
+| Pantalla de inicio | Solo si el fabricante conserva esa opción. Muchos equipos con Google TV la quitan. | `set-home-activity`, más abajo |
+| Botón Inicio (accesibilidad) | En Ajustes, Accesibilidad. | Si aparece bloqueado (Android 13 o posterior): `adb shell appops set com.samueldedios.dashboardontv ACCESS_RESTRICTED_SETTINGS allow`, y se repite al reinstalar |
+| Instalar actualizaciones | Con el botón del asistente, u Orígenes desconocidos en Ajustes. | `adb shell appops set com.samueldedios.dashboardontv REQUEST_INSTALL_PACKAGES allow` |
+| Responder en reposo | Con el botón del asistente. | `adb shell dumpsys deviceidle whitelist +com.samueldedios.dashboardontv` |
 
 ## Instalar por ADB
 
@@ -76,7 +96,7 @@ adb uninstall com.samueldedios.dashboardontv
 
 ## Configurar el panel
 
-Abre en el navegador la dirección que muestra la TV, ingresa el PIN y entra a **Configurar**. Hay tres orígenes de datos.
+En la TV, elige **Control en el celular** y apunta la cámara al código. Entra a **Configurar** con el usuario administrador. Hay tres orígenes de datos.
 
 ### Desde Home Assistant (recomendado)
 
@@ -117,10 +137,24 @@ El panel solo consulta los equipos mientras está en pantalla.
 
 ## Control remoto web
 
-1. Abre en el celular la dirección que muestra la TV e ingresa el PIN.
+1. En la TV, elige **Control en el celular** y apunta la cámara al código QR. Sin cámara, abre la dirección y escribe el PIN que aparecen al lado.
 2. Pulsa "Mostrar código en la TV" y escribe el código de seis caracteres. Solo se hace una vez.
 
 Las teclas pasan por el servicio de control remoto de Google que traen los equipos con Google TV y Android TV. En los TV box sin ese servicio solo funcionan el volumen y, con la captura de Inicio activa, Inicio y Atrás. Desde Android 13 también funcionan las flechas y OK.
+
+### Quién puede hacer qué
+
+El QR y el PIN solo dan el control remoto y la lista de apps. Cambiar la configuración exige el usuario y la contraseña del administrador. En **Acceso y encendido** se cambian y se crea otro PIN, que saca a los demás celulares.
+
+Si olvidas la contraseña, `adb shell pm clear com.samueldedios.dashboardontv` borra toda la configuración y vuelve a mostrar el asistente.
+
+### Encender la TV
+
+- **Desde su propia web:** solo si la TV mantiene la red y la app activas en reposo. Depende del modelo. La opción "Responder con la TV en reposo" lo favorece y gasta algo más de energía.
+- **Desde otra TV con la app:** agrega la primera en **Otras pantallas** con su dirección MAC. Se enciende por Wake on LAN si el modelo lo admite y lo tiene activado.
+- **Si está apagada del todo o desenchufada,** la web no puede encenderla.
+
+Los números, colores, guía y grabación funcionan según lo que admita cada TV o app.
 
 La web usa HTTP dentro de la red local. No abras su puerto a Internet.
 

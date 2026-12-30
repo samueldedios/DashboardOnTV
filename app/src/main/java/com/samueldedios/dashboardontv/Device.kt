@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
 import android.media.tv.TvContract
+import android.media.tv.TvInputInfo
 import android.media.tv.TvInputManager
 import android.os.Build
 
@@ -36,7 +37,10 @@ object Device {
     /** Entradas físicas que el fabricante expone. En un TV box la lista normalmente está vacía. */
     fun inputs(context: Context): List<InputEntry> = runCatching {
         val manager = context.getSystemService(Context.TV_INPUT_SERVICE) as? TvInputManager ?: return emptyList()
-        manager.tvInputList
+        // La antena la muestra la app de TV del equipo; no es una entrada que se pueda abrir directamente.
+        val antenna = Intent(Intent.ACTION_VIEW, TvContract.Channels.CONTENT_URI)
+            .takeIf { manager.tvInputList.any { i -> i.type == TvInputInfo.TYPE_TUNER } && it.resolveActivity(context.packageManager) != null }
+        listOfNotNull(antenna?.let { InputEntry("TV", it) }) + manager.tvInputList
             .filter { it.isPassthroughInput && !(Build.VERSION.SDK_INT >= 24 && it.isHidden(context)) }
             .map {
                 val custom = if (Build.VERSION.SDK_INT >= 24) it.loadCustomLabel(context)?.toString() else null

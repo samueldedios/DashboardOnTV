@@ -51,8 +51,11 @@ class ScreenTest {
             .apply { isAccessible = true }.invoke(null, false) // una TV se maneja con el control
         android.os.SystemClock.setCurrentTimeMillis(1_798_650_000_000)
         install("Netflix", "YouTube", "Prime Video", "TCL Channel", "BrowseHere", "MagiConnect", "Spotify", "Plex")
+        ControlService.addresses = { listOf("192.168.1.20") }
+        ControlService.port = 8787 // el servicio no corre aquí, pero el QR necesita un puerto
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
         settle()
+        asistente(activity)
         // Android de prueba no trae entradas de TV.
         MainActivity::class.java.getDeclaredField("inputs").apply { isAccessible = true }
             .set(activity, listOf("TV", "HDMI 1", "HDMI 2", "HDMI 3").map { InputEntry(it, Intent()) })
@@ -64,7 +67,7 @@ class ScreenTest {
         activity.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_UNKNOWN))
         settle(); shot(activity, "inicio")
         val api = Panel.get(activity).api
-        api.handle("POST settings", mapOf("theme" to "light", "font" to "serif", "size" to "large")); settle(); shot(activity, "claro")
+        api.handle("POST settings", mapOf("theme" to "light", "font" to "lexend", "size" to "large")); settle(); shot(activity, "claro")
         api.handle("POST settings", mapOf("theme" to "dark", "font" to "manrope", "size" to "medium"))
         settle()
         assertEquals("conserva el foco", "app:com.example.netflix/Main", root.findFocus()?.tag)
@@ -78,7 +81,22 @@ class ScreenTest {
         assertEquals(null, root.findViewWithTag<View>("update"))
         root.findViewWithTag<View>("all").performClick(); settle(); shot(activity, "apps")
         root.findViewWithTag<View>("first").performClick(); settle()
-        root.findViewWithTag<View>("setup").performClick(); settle(); shot(activity, "configurar")
+        root.findViewWithTag<View>("setup").performClick(); settle(); shot(activity, "celular")
+        root.findViewWithTag<View>("diagnostics").performClick(); settle(); shot(activity, "diagnostico")
+    }
+
+    private fun asistente(activity: MainActivity) {
+        val root = activity.window.decorView
+        fun press(tag: String) { root.findViewWithTag<View>(tag).performClick(); settle() }
+        fun type(tag: String, value: String) = root.findViewWithTag<android.widget.EditText>(tag).setText(value)
+        shot(activity, "asistente-1"); press("next")
+        type("address:ha", "127.0.0.1:1"); shot(activity, "asistente-2")
+        press("next"); settle(); shot(activity, "asistente-2-error"); press("later")
+        type("user", "samuel"); type("password", "clave-larga"); type("again", "otra"); press("next"); shot(activity, "asistente-3")
+        type("again", "clave-larga"); press("next"); settle(); shot(activity, "asistente-4")
+        assertEquals("samuel", Panel.get(activity).access.user)
+        press("next")
+        assertEquals(true, Panel.get(activity).store.config.settings.welcomed)
     }
 
     /** Con HA_REAL=dirección y HA_TOKEN dibuja el inicio con los datos de un Home Assistant de verdad. */
@@ -86,6 +104,7 @@ class ScreenTest {
         val address = System.getenv("HA_REAL") ?: return
         install("Netflix", "YouTube", "Plex")
         val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        MainActivity::class.java.getDeclaredMethod("finishWelcome").apply { isAccessible = true }.invoke(activity)
         // Android de prueba no trae el almacén de claves: no guarda la configuración.
         Store::class.java.getDeclaredField("save").apply { isAccessible = true }.set(Panel.get(activity).store, { _: com.samueldedios.dashboardontv.Config -> })
         Panel.get(activity).api.handle("POST homepage", mapOf("kind" to "ha", "address" to address, "pass" to System.getenv("HA_TOKEN").orEmpty()))
