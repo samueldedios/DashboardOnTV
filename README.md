@@ -142,14 +142,15 @@ El panel solo consulta los equipos mientras está en pantalla.
 
 ## Control remoto web
 
-1. En la TV, elige **Control en el celular** y apunta la cámara al código QR. Sin cámara, abre la dirección y escribe el PIN que aparecen al lado.
+1. Apunta la cámara al código QR que está siempre arriba a la derecha en las pantallas de DashboardOnTV. Si cuesta leerlo de lejos, acércate o ábrelo en grande con OK. Sin cámara, el QR grande muestra la dirección y el PIN.
+   Para no escanear otra vez, agrega la página a la pantalla de inicio del celular. Conviene reservar la IP de la TV en el router: si cambia, el acceso directo deja de abrir. En algunos celulares el acceso directo pide el PIN la primera vez.
 2. Pulsa "Mostrar código en la TV" y escribe el código de seis caracteres. Solo se hace una vez.
 
 Las teclas pasan por el servicio de control remoto de Google que traen los equipos con Google TV y Android TV. En los TV box sin ese servicio solo funcionan el volumen y, con la captura de Inicio activa, Inicio y Atrás. Desde Android 13 también funcionan las flechas y OK.
 
 ### Quién puede hacer qué
 
-El QR y el PIN solo dan el control remoto y la lista de apps. Cambiar la configuración exige el usuario y la contraseña del administrador. En **Acceso y encendido** se cambian y se crea otro PIN, que saca a los demás celulares.
+El QR y el PIN solo dan el control remoto y la lista de apps. Cualquiera que vea la TV y esté en tu red puede usarlos. Cambiar la configuración exige el usuario y la contraseña del administrador. En **Acceso y encendido** se cambian y se crea otro PIN, que saca a los demás celulares.
 
 Si olvidas la contraseña, `adb shell pm clear com.samueldedios.dashboardontv` borra toda la configuración y vuelve a mostrar el asistente.
 

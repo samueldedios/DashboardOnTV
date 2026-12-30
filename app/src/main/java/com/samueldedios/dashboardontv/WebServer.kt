@@ -65,8 +65,8 @@ class WebServer(private val backend: Backend) {
     private fun route(r: Request): Triple<Int, String, ByteArray> {
         // Un nombre de dominio que apunte a la TV sería otra web intentando usarla (DNS rebinding).
         if (!LOCAL_HOST.matches(r.headers["host"].orEmpty())) return error(403, "not_found")
-        if (r.method == "GET" && r.path == "/") return Triple(200, "text/html", backend.file("index.html"))
-        if (r.method == "GET" && r.path == "/manrope.ttf") return Triple(200, "font/ttf", backend.file("manrope.ttf"))
+        if (r.method == "GET" && PAGE.matches(r.path)) return Triple(200, "text/html", backend.file("index.html"))
+        FILES[r.path]?.let { type -> if (r.method == "GET") return Triple(200, type, backend.file(r.path.drop(1))) }
         val access = backend.access
         if (r.method == "POST" && r.path == "/api/login") return token(access.login(r.form["pin"].orEmpty()))
         if (!r.path.startsWith("/api/")) return error(404, "not_found")
@@ -132,6 +132,9 @@ class WebServer(private val backend: Backend) {
     }
 
     companion object {
+        /** La página, sola o con el PIN que trae el QR. */
+        private val PAGE = Regex("""/([PC]\d{6})?""")
+        private val FILES = mapOf("/manrope.ttf" to "font/ttf", "/icon.png" to "image/png", "/manifest.json" to "application/manifest+json")
         private val LOCAL_HOST = Regex("""(localhost|\d{1,3}(\.\d{1,3}){3})(:\d+)?""")
 
         fun quote(text: String) = buildString {
