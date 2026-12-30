@@ -11,6 +11,8 @@ import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.os.Build
@@ -226,15 +228,16 @@ class MainActivity : Activity() {
             placeList(body, left, height - dp(CONTENT_TOP + 24), Gravity.START, CONTENT_TOP)
         }
         val list = if (cameras) devices - internet.toSet() else devices.filter { it.group != "network" }
+        val rows = if (look.scale > 1.3f) ROWS - 1 else ROWS
         // El QR es más alto que la fila de apps: la lista empieza más abajo que las cámaras.
         val top = CONTENT_TOP + 28
         val space = height - dp(top + 24)
-        placeList(list(list, (space - dp(5) * (ROWS - 1)) / ROWS), right, space, Gravity.END, top)
+        placeList(list(list, (space - dp(5) * (rows - 1)) / rows), right, space, Gravity.END, top)
         place(column().apply {
             addView(header(), LinearLayout.LayoutParams(MATCH_PARENT, dp(38)))
             addView(launchRow("inputs" !in hidden, "apps" !in hidden))
-        }, screen.widthPixels - dp(80 + SMALL_QR + 6 + 14), WRAP_CONTENT, Gravity.TOP or Gravity.START, 24)
-        place(smallCode().apply { button("setup") { go(Page.PHONE) }; background = ring() }, dp(SMALL_QR + 6), dp(SMALL_QR + 6), Gravity.TOP or Gravity.END, 24)
+        }, screen.widthPixels - dp(80 + SMALL_QR + 14), WRAP_CONTENT, Gravity.TOP or Gravity.START, 24)
+        place(smallCode().apply { button("setup") { go(Page.PHONE) }; background = ring() }, dp(SMALL_QR + 2 * RING), dp(SMALL_QR + 2 * RING), Gravity.TOP or Gravity.END, 24 - RING).also { (stage.getChildAt(stage.childCount - 1).layoutParams as FrameLayout.LayoutParams).rightMargin = dp(40 - RING) }
         return stage
     }
 
@@ -286,6 +289,9 @@ class MainActivity : Activity() {
         cards[d.id] = { r -> chart.show(r.trend["download"].orEmpty(), r.trend["upload"].orEmpty(), r.state == State.STALE); measures(values, d, r) }
     }
 
+    /** El color del texto dice qué línea del gráfico es. */
+    private fun lineColor(label: String?) = when (label) { "download" -> look.ok; "upload" -> look.up; else -> look.dim }
+
     /** Todo lo que se sabe de un equipo. Solo para mirar. */
     private fun show(d: DeviceConfig) {
         detail = d
@@ -314,12 +320,12 @@ class MainActivity : Activity() {
                     values.addView(line().apply {
                         part.forEach { m -> addView(column().apply {
                             addView(text(20f, if (r.state == State.OK) look.ink else look.off, m.value, look.bold))
-                            addView(text(12f, look.dim, getString(metricName(m.label))))
+                            addView(text(12f, if (d.type == "internet") lineColor(m.label) else look.dim, getString(metricName(m.label))))
                         }, weighted(1f)) }
                         repeat(4 - part.size) { addView(View(context), LinearLayout.LayoutParams(0, 1, 1f)) }
                     }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(12) })
                 }
-                val at = panel.monitor.seen(d.id)
+                val at = if (demo()) System.currentTimeMillis() else panel.monitor.seen(d.id)
                 seen.text = if (at == 0L) "" else getString(R.string.last_reading, DateFormat.getTimeFormat(context).format(at))
             }
         }
@@ -382,7 +388,7 @@ class MainActivity : Activity() {
 
     /** El QR que está siempre a la vista: sin el control de la TV, el celular hace de control. */
     private fun smallCode() = FrameLayout(this).apply {
-        setPadding(dp(3), dp(3), dp(3), dp(3))
+        setPadding(dp(RING), dp(RING), dp(RING), dp(RING))
         address = text(12f, look.dim).also { it.maxLines = 3; it.gravity = Gravity.CENTER; addView(it, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
         code = ImageView(context).also { it.contentDescription = getString(R.string.phone_title); addView(it, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
     }
@@ -391,7 +397,7 @@ class MainActivity : Activity() {
     private fun withSmallCode(content: LinearLayout, scroll: ScrollView) = FrameLayout(this).apply {
         content.run { setPadding(paddingLeft, paddingTop, dp(40 + SMALL_QR + 20), paddingBottom) }
         addView(scroll, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        addView(smallCode(), FrameLayout.LayoutParams(dp(SMALL_QR + 6), dp(SMALL_QR + 6), Gravity.TOP or Gravity.END).apply { topMargin = dp(24); marginEnd = dp(40) })
+        addView(smallCode(), FrameLayout.LayoutParams(dp(SMALL_QR + 2 * RING), dp(SMALL_QR + 2 * RING), Gravity.TOP or Gravity.END).apply { topMargin = dp(24 - RING); marginEnd = dp(40 - RING) })
     }
 
     /** Las apps fijadas desde la web; mientras no haya ninguna, las primeras instaladas. */
@@ -471,8 +477,7 @@ class MainActivity : Activity() {
             (cell.getChildAt(0) as TextView).run { text = value; setTextColor(tint(if (r.state == State.OK) look.ink else color(r.state))) }
             (cell.getChildAt(1) as TextView).run {
                 text = label
-                // El color del texto dice qué línea del gráfico es.
-                if (d.type == "internet") setTextColor(tint(when (r.metrics.getOrNull(i)?.label.takeIf { r.state == State.OK }) { "download" -> look.ok; "upload" -> look.up; else -> look.dim }))
+                if (d.type == "internet") setTextColor(tint(lineColor(r.metrics.getOrNull(i)?.label.takeIf { r.state == State.OK })))
             }
         }
     }
@@ -483,11 +488,9 @@ class MainActivity : Activity() {
         button("dev:" + d.id) { show(d) }
         val picture = icon(deviceIcon(d), look.dim)
         addView(picture, LinearLayout.LayoutParams(dp(17), dp(17)).apply { marginEnd = dp(10) })
-        // Con texto grande, dos líneas no caben en el alto de la fila.
-        val cap = minOf(1f, 1.2f / look.scale)
-        val more = text(10f * cap, look.dim)
-        addView(column().apply { addView(text(12.5f * cap, look.ink, d.name, look.bold)); addView(more) }, weighted(1f))
-        val status = text(11f * cap, look.ink)
+        val more = text(10f, look.dim)
+        addView(column().apply { addView(text(12.5f, look.ink, d.name, look.bold)); addView(more) }, weighted(1f))
+        val status = text(11f, look.ink)
         val mark = icon(R.drawable.ic_check, look.ok)
         addView(status, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8); marginEnd = dp(8) })
         addView(mark, LinearLayout.LayoutParams(dp(14), dp(14)))
@@ -862,7 +865,8 @@ class MainActivity : Activity() {
 
     private fun color(state: State) = when (state) { State.OK -> look.ok; State.WAITING, State.STOPPED, State.STALE -> look.off; else -> look.bad }
 
-    private fun stateText(r: Reading) = getString(when {
+    private fun stateText(r: Reading) = if (r.state == State.DOWN && r.since > 0)
+        getString(R.string.state_down_since, HomeAssistantClient.duration(maxOf(60, System.currentTimeMillis() / 1000 - r.since))) else getString(when {
         r.state == State.OK -> R.string.state_ok
         r.state == State.DOWN -> R.string.state_down
         r.state == State.STOPPED -> R.string.state_stopped
@@ -871,7 +875,7 @@ class MainActivity : Activity() {
         r.state == State.STALE || r.error in Server.ERRORS || r.error == "missing" -> R.string.state_no_data
         r.error == "cert_changed" -> R.string.error_cert_changed
         else -> R.string.error_other
-    }) + if (r.state == State.DOWN && r.since > 0) ", " + HomeAssistantClient.duration(maxOf(60, System.currentTimeMillis() / 1000 - r.since)) else ""
+    })
 
     private fun metricName(key: String) = when (key) {
         "queries" -> R.string.metric_queries; "blocked" -> R.string.metric_blocked; "uptime" -> R.string.metric_uptime
@@ -990,7 +994,8 @@ class MainActivity : Activity() {
 
     /** Para lo que no puede invertirse: las cámaras y el QR. */
     private fun ring() = StateListDrawable().apply {
-        addState(intArrayOf(android.R.attr.state_focused), shape(0, look.ok, 3))
+        // Blanco con un filo oscuro a cada lado: se distingue sobre cualquier imagen.
+        addState(intArrayOf(android.R.attr.state_focused), LayerDrawable(arrayOf(shape(0, 0xFF000000.toInt(), RING), InsetDrawable(shape(0, 0xFFFFFFFF.toInt(), RING - 2), dp(1)))))
         addState(intArrayOf(), shape(0, 0, 0))
     }
 
@@ -1039,6 +1044,8 @@ class MainActivity : Activity() {
         /** 31 puntos de 4 dp: 25 del código y 3 de margen a cada lado. */
         private const val SMALL_QR = 124
         private const val QUIET = 3
+        /** Marco del foco alrededor de las cámaras y del QR. */
+        private const val RING = 5
         /** Dónde empieza lo que está debajo de la fila de apps, y cuánto miden la franja de Internet y la lista. */
         private const val CONTENT_TOP = 132
         private const val STRIP = 64

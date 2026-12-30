@@ -137,6 +137,21 @@ class PanelTest {
         assertEquals(before, store.config)
     }
 
+    @Test fun recuerdaDesdeCuandoEstaCaido() {
+        var state = State.DOWN
+        val monitor = Monitor(store, client) { Reading(state) }
+        api.handle("POST device", mapOf("type" to "ping", "name" to "A", "address" to "1.1.1.1"))
+        val id = store.config.devices.single().id
+        fun next(s: State): Reading { state = s; monitor.refresh(id); Thread.sleep(1500); return monitor.reading(id) }
+        monitor.start(); Thread.sleep(300)
+        assertEquals("si ya estaba caído no se sabe desde cuándo", 0L, monitor.reading(id).since)
+        next(State.OK)
+        val since = next(State.DOWN).since
+        assertTrue(System.currentTimeMillis() / 1000 - since in 0..5)
+        assertEquals(since, next(State.DOWN).since)
+        monitor.stop()
+    }
+
     @Test fun elMonitorActualizaYSeDetiene() {
         var count = 0
         val monitor = Monitor(store, client) { count++; Reading(State.OK) }

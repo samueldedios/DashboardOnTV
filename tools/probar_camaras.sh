@@ -24,8 +24,8 @@ cd - >/dev/null
 trap 'cd "$tools/../homeassistant"; camaras logs camaras | tail -30; camaras down; rm -f .env' EXIT
 
 shot() { adb exec-out screencap -p > "$dir/$1.png"; }
-tap() {
-  local at=
+busca() {
+  at=
   for _ in $(seq 15); do
     adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
     adb shell cat /sdcard/ui.xml > "$dir/ui.xml" || true
@@ -34,6 +34,9 @@ tap() {
     sleep 1
   done
   [ -n "$at" ] || { echo "No aparece: $1"; shot error; adb logcat -d -b crash | tail -20; return 1; }
+}
+tap() {
+  busca "$1"
   # shellcheck disable=SC2086
   adb shell input tap $at
 }
@@ -64,6 +67,8 @@ zona mueve vuelve-1 vuelve-2
 docker stop -t 1 camaras
 sleep 15; shot corte-1; sleep 1; shot corte-2
 zona quieto corte-1 corte-2
+# Un cuadro congelado también está quieto: el aviso tiene que taparlo.
+busca 'text="No camera video. Retrying…"'
 docker start camaras
 sleep 60; shot regreso-1; sleep 2; shot regreso-2
 zona mueve regreso-1 regreso-2

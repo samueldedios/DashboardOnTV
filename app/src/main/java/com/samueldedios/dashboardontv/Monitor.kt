@@ -138,6 +138,18 @@ class Monitor(private val store: Store, private val client: Source, private val 
         }
     }
 
+    /** Si la fuente no dice desde cuándo está caído, vale el momento en que se vio caer. Si ya estaba así al empezar, no se sabe. */
+    private fun dated(d: DeviceConfig, r: Reading): Reading {
+        if (r.state != State.DOWN || r.since > 0) return r
+        val old = reading(d.id)
+        val now = System.currentTimeMillis()
+        return when {
+            old.state == State.DOWN -> r.copy(since = old.since)
+            old.state == State.OK && now - seen(d.id) < d.every * 3_000L + 30_000 -> r.copy(since = now / 1000)
+            else -> r
+        }
+    }
+
     private fun tick() {
         val pools = pools.ifEmpty { return }
         val now = System.nanoTime() / 1_000_000
@@ -154,7 +166,7 @@ class Monitor(private val store: Store, private val client: Source, private val 
             runCatching {
                 pools.getValue(Server.owner(d.id)).execute {
                     try {
-                        val result = try { read(d) } catch (e: Exception) { Reading(State.ERROR, error = "unknown") }
+                        val result = dated(d, try { read(d) } catch (e: Exception) { Reading(State.ERROR, error = "unknown") })
                         if (Thread.currentThread().isInterrupted) return@execute
                         readings[d.id] = d to result
                         if (result.state != State.STALE) seen[d.id] = System.currentTimeMillis()
@@ -175,7 +187,7 @@ object Demo {
         device("internet", "Internet", "internet", "network"), device("adguard", "AdGuard Home", "adguard", "network"),
         device("router1", "MikroTik Router", "mikrotik", "network"), device("router2", "MikroTik 02", "mikrotik", "network"),
         device("nas", "NAS", "port", "devices"), device("nvr", "NVR", "port", "devices"),
-        device("camera", "Cámara", "port", "devices"), device("ftp", "FileZilla Server", "port", "devices"),
+        device("camera", "Cámara patio", "port", "devices"), device("ftp", "FileZilla Server", "port", "devices"),
         device("torrent", "qBittorrent", "qbittorrent", "devices"), device("docker", "Docker", "port", "devices"),
     )
 
@@ -190,8 +202,8 @@ object Demo {
             "demo-internet" -> Reading(State.OK, listOf(Metric("download", "${46 + wave} Mb/s"), Metric("upload", "${6 + wave / 2} Mb/s"), Metric("latency", "${11 + wave} ms")),
                 trend = mapOf("download" to hour(30f, 14f), "upload" to hour(6f, 2f)))
             "demo-router1" -> Reading(State.OK, listOf(Metric("uptime", "1d 8h"), Metric("cpu", "${6 + wave} %"), Metric("memory", "11 %"), Metric("leases", "11")))
-            "demo-router2" -> Reading(State.OK, listOf(Metric("uptime", "1d 8h"), Metric("cpu", "${1 + wave / 2} %"), Metric("memory", "72 %"), Metric("leases", "4")))
-            "demo-nvr", "demo-camera" -> Reading(State.DOWN)
+            "demo-router2" -> Reading(State.DOWN, since = System.currentTimeMillis() / 1000 - 180)
+            "demo-camera" -> Reading(State.DOWN, since = System.currentTimeMillis() / 1000 - 720)
             "demo-torrent" -> Reading(State.OK, listOf(Metric("torrents", "6"), Metric("download", "${3 + wave} MB/s"), Metric("upload", "120 kB/s")))
             else -> Reading(State.OK, listOf(Metric("latency", "${2 + wave} ms")))
         }

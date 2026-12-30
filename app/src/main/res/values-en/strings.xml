@@ -135,6 +135,7 @@
         <item>Patio</item>
         <item>Living room</item>
     </string-array>
+    <string name="state_down_since">No response for %1$s</string>
     <plurals name="devices_down">
         <item quantity="one">%1$d device not responding</item>
         <item quantity="other">%1$d devices not responding</item>

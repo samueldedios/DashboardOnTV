@@ -135,6 +135,7 @@
         <item>Pátio</item>
         <item>Sala</item>
     </string-array>
+    <string name="state_down_since">Sem resposta há %1$s</string>
     <plurals name="devices_down">
         <item quantity="one">%1$d aparelho sem resposta</item>
         <item quantity="many">%1$d aparelhos sem resposta</item>
