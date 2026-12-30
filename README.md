@@ -59,7 +59,7 @@ Abre en el navegador la dirección que muestra la TV, ingresa el PIN y entra a *
 
 ### Desde Home Assistant (recomendado)
 
-[Home Assistant](https://www.home-assistant.io/) vigila los equipos y avisa cada cambio por una sola conexión, abierta solo mientras el panel está en pantalla. La [guía](homeassistant/README.md) explica cómo instalarlo en Proxmox, qué integraciones agregar y cómo crear el token de solo lectura de la TV.
+[Home Assistant](https://www.home-assistant.io/) vigila los equipos y avisa cada cambio por una sola conexión, abierta solo mientras el panel está en pantalla. La [guía](homeassistant/README.md) explica cómo instalarlo con Docker, qué integraciones agregar y cómo crear el token de solo lectura de la TV.
 
 - Reconoce Proxmox (nodos, máquinas virtuales y contenedores), MikroTik, AdGuard Home, Portainer, qBittorrent, cámaras ONVIF, Ping y otras integraciones, y los sensores propios llamados `Panel <tarjeta> <medida>`.
 - La tarjeta de Internet muestra la última hora de descarga y subida.

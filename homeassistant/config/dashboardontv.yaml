@@ -1,13 +1,11 @@
 # Sensores para DashboardOnTV que ninguna integración de Home Assistant ofrece:
 # el tráfico de Internet que mide el MikroTik y el estado de un NAS Asustor por SNMP.
 #
-# 1. Copia este archivo en la carpeta /config de Home Assistant.
-# 2. En configuration.yaml agrega:
-#      homeassistant:
-#        packages:
-#          dashboardontv: !include dashboardontv.yaml
-# 3. En secrets.yaml agrega los datos de tu red (ver secrets.ejemplo.yaml).
-# 4. Verifica la configuración en Herramientas para desarrolladores y reinicia.
+# Va en la carpeta config, junto con secrets.yaml (ver secrets.ejemplo.yaml). En configuration.yaml agrega:
+#   homeassistant:
+#     packages:
+#       dashboardontv: !include dashboardontv.yaml
+# Después verifica la configuración en Herramientas para desarrolladores y reinicia.
 #
 # La app arma una tarjeta con todos los sensores llamados "Panel <tarjeta> <medida>".
 # Medidas: cpu, memoria, disco, temperatura, descarga, subida, latencia, activo, estado.
