@@ -4,7 +4,9 @@ Home Assistant vigila los equipos y la TV solo muestra lo que recibe. Un segundo
 
 ## 1. Iniciar Home Assistant
 
-Necesitas una máquina virtual con Linux, [Docker Engine](https://docs.docker.com/engine/install/) y su complemento Compose. Para Home Assistant solo bastan 2 núcleos y 2 GB de RAM; con las cámaras, prevé 4 GB.
+Si ya tienes Home Assistant en Docker, no lo instales de nuevo: ejecuta solo las tres primeras líneas y usa su carpeta de configuración donde la guía dice `~/servidor/config`.
+
+Para empezar de cero necesitas una máquina virtual con Linux, [Docker Engine](https://docs.docker.com/engine/install/) y su complemento Compose. Para Home Assistant solo bastan 2 núcleos y 2 GB de RAM; con las cámaras, prevé 4 GB.
 
 ```shell
 git clone -b develop https://github.com/samueldedios/DashboardOnTV.git
@@ -90,7 +92,7 @@ La TV recibe un solo video con cuatro cuadros, así cualquier TV box puede con �
 
    ```shell
    cd ~/servidor
-   docker compose --profile camaras up -d
+   docker compose up -d camaras
    ```
 
 4. Abre el resultado en VLC: `rtsp://tv:CLAVE@DIRECCIÓN:8554/mosaico`.
