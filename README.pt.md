@@ -19,14 +19,16 @@
 
 ![Tela inicial com dados de exemplo](docs/img/inicio.png)
 
-DashboardOnTV é uma tela inicial (*launcher*) livre para Google TV, Android TV e TV box. Ao ligar a TV, você vê se algo caiu e, na mesma tela, muda para o HDMI ou abre o YouTube. Não depende da nuvem nem envia estatísticas; só consulta o GitHub para procurar atualizações.
+DashboardOnTV é uma tela inicial (*launcher*) livre para Google TV, Android TV e TV box. Ao ligar a TV, você vê as suas câmeras e se algo caiu e, na mesma tela, muda para o HDMI ou abre o YouTube. Não depende da nuvem nem envia estatísticas; só consulta o GitHub para procurar atualizações.
 
 > [!WARNING]
 > **Em desenvolvimento.** Foi testado com testes automáticos, emuladores de Android TV e equipamentos simulados, mas ainda não em uma TV real. Mantenha o launcher original para poder [voltar atrás](docs/instalar.md#volver-atrás).
 
 ## O que faz
 
-- **Mostra a sua rede:** primeiro os equipamentos fora do ar, depois o tráfego de Internet da última hora, servidores, DNS, NAS e contêineres.
+- **Mostra quatro câmeras** na primeira tela, e qualquer uma em tela cheia.
+- **Avisa o que caiu:** os equipamentos sem resposta vêm primeiro, em vermelho e com o tempo que estão assim.
+- **Resume a sua rede:** tráfego de Internet da última hora, servidores, DNS, NAS e contêineres, com os detalhes de cada equipamento.
 - **Mantém a TV como TV:** entradas HDMI, antena e apps na mesma tela.
 - **Funciona pelo celular:** um código QR abre um controle remoto no navegador, sem instalar nada.
 - **Protege a configuração:** a família usa o controle; mudar algo exige a senha do administrador.
@@ -38,11 +40,10 @@ DashboardOnTV é uma tela inicial (*launcher*) livre para Google TV, Android TV 
   <img src="docs/img/control.png" width="260" alt="Controle remoto no celular">
 </p>
 
-### Em desenvolvimento
+### Falta comprovar
 
-- Quatro câmeras na tela inicial. O [servidor de vídeo](homeassistant/README.md#4-cámaras) já existe; falta mostrá-lo na TV.
-- Detalhes de cada equipamento.
-- Testes em TVs TCL e TV box reais.
+- TVs TCL e TV box reais.
+- Gravadores e câmeras reais. O vídeo foi testado com câmeras simuladas em Android TV 11 e 14 emulados.
 
 ## Baixar
 
@@ -95,11 +96,11 @@ flowchart LR
     E2 --> HA
     E2 --> GO
     HA -->|"estados"| APP
-    GO -.->|"um único vídeo,<br/>em desenvolvimento"| APP
+    GO -->|"um único vídeo"| APP
     CEL -->|"controle e<br/>configuração"| APP
 ```
 
-A conexão com o Home Assistant só fica aberta enquanto o painel está na tela:
+As conexões com o servidor só ficam abertas enquanto o painel está na tela:
 
 ```mermaid
 sequenceDiagram
@@ -134,7 +135,7 @@ flowchart LR
 | --- | --- |
 | App | [Kotlin](https://kotlinlang.org/) e views nativas do Android |
 | Dados | [Home Assistant](https://www.home-assistant.io/) por WebSocket ([Java-WebSocket](https://github.com/TooTallNate/Java-WebSocket)), [Homepage](https://gethomepage.dev/) por HTTP |
-| Vídeo das câmeras | [go2rtc](https://github.com/AlexxIT/go2rtc) e [FFmpeg](https://ffmpeg.org/) |
+| Vídeo das câmeras | [AndroidX Media3](https://github.com/androidx/media) na TV; [go2rtc](https://github.com/AlexxIT/go2rtc) e [FFmpeg](https://ffmpeg.org/) no servidor |
 | Servidor | [Docker Compose](https://docs.docker.com/compose/) |
 | Controle no celular | HTML, CSS e JavaScript sem dependências; protocolo Android TV Remote; [QR da Nayuki](https://www.nayuki.io/page/qr-code-generator-library) |
 | Testes | [JUnit](https://junit.org/), [Robolectric](https://robolectric.org/) e emuladores de Android TV |
@@ -148,7 +149,7 @@ Os guias estão em espanhol. Traduções são bem-vindas.
 | --- | --- |
 | [Instalar e atualizar](docs/instalar.md) | ADB, permissões, assistente, atualizações e como voltar atrás |
 | [Servidor](homeassistant/README.md) | Home Assistant com Docker, equipamentos e câmeras |
-| [Configurar o painel](docs/configurar.md) | Home Assistant, Homepage e consulta direta |
+| [Configurar o painel](docs/configurar.md) | Home Assistant, Homepage, consulta direta e câmeras |
 | [Controle remoto](docs/control-remoto.md) | QR, o que cada pessoa pode fazer e como ligar a TV |
 | [Desenvolvimento](docs/desarrollo.md) | Compilar, testar e publicar |
 

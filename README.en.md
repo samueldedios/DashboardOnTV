@@ -19,14 +19,16 @@
 
 ![Home screen with sample data](docs/img/inicio.png)
 
-DashboardOnTV is a free home screen (launcher) for Google TV, Android TV and TV boxes. Turn on the TV and you see whether something is down, and from the same screen you switch to HDMI or open YouTube. It does not depend on the cloud or send statistics; it only contacts GitHub to look for updates.
+DashboardOnTV is a free home screen (launcher) for Google TV, Android TV and TV boxes. Turn on the TV and you see your cameras and whether something is down, and from the same screen you switch to HDMI or open YouTube. It does not depend on the cloud or send statistics; it only contacts GitHub to look for updates.
 
 > [!WARNING]
 > **In development.** It has been tested with automated tests, Android TV emulators and simulated devices, but not yet on a real TV. Keep the original launcher so you can [go back](docs/instalar.md#volver-atrás).
 
 ## What it does
 
-- **Shows your network:** devices that are down first, Internet traffic for the last hour, servers, DNS, NAS and containers.
+- **Shows four cameras** on the first screen, and any of them in full screen.
+- **Tells you what is down:** devices that do not respond come first, in red, with how long they have been down.
+- **Sums up your network:** Internet traffic for the last hour, servers, DNS, NAS and containers, with details for each device.
 - **Keeps your TV a TV:** HDMI inputs, antenna and apps on the same screen.
 - **Works from your phone:** a QR code opens a remote control in the browser, with nothing to install.
 - **Protects the settings:** the family uses the remote; changing anything requires the administrator password.
@@ -38,11 +40,10 @@ DashboardOnTV is a free home screen (launcher) for Google TV, Android TV and TV 
   <img src="docs/img/control.png" width="260" alt="Remote control on the phone">
 </p>
 
-### In development
+### Still to be checked
 
-- Four cameras on the home screen. The [video server](homeassistant/README.md#4-cámaras) already exists; the TV does not show it yet.
-- Details for each device.
-- Tests on real TCL TVs and TV boxes.
+- Real TCL TVs and TV boxes.
+- Real recorders and cameras. Video has been tested with simulated cameras on emulated Android TV 11 and 14.
 
 ## Download
 
@@ -95,11 +96,11 @@ flowchart LR
     E2 --> HA
     E2 --> GO
     HA -->|"status"| APP
-    GO -.->|"a single video,<br/>in development"| APP
+    GO -->|"a single video"| APP
     CEL -->|"remote control<br/>and settings"| APP
 ```
 
-The connection to Home Assistant is open only while the dashboard is on screen:
+The connections to the server are open only while the dashboard is on screen:
 
 ```mermaid
 sequenceDiagram
@@ -134,7 +135,7 @@ flowchart LR
 | --- | --- |
 | App | [Kotlin](https://kotlinlang.org/) and native Android views |
 | Data | [Home Assistant](https://www.home-assistant.io/) over WebSocket ([Java-WebSocket](https://github.com/TooTallNate/Java-WebSocket)), [Homepage](https://gethomepage.dev/) over HTTP |
-| Camera video | [go2rtc](https://github.com/AlexxIT/go2rtc) and [FFmpeg](https://ffmpeg.org/) |
+| Camera video | [AndroidX Media3](https://github.com/androidx/media) on the TV; [go2rtc](https://github.com/AlexxIT/go2rtc) and [FFmpeg](https://ffmpeg.org/) on the server |
 | Server | [Docker Compose](https://docs.docker.com/compose/) |
 | Phone remote | HTML, CSS and JavaScript with no dependencies; Android TV Remote protocol; [Nayuki QR](https://www.nayuki.io/page/qr-code-generator-library) |
 | Tests | [JUnit](https://junit.org/), [Robolectric](https://robolectric.org/) and Android TV emulators |
@@ -148,7 +149,7 @@ The guides are in Spanish. Translations are welcome.
 | --- | --- |
 | [Install and update](docs/instalar.md) | ADB, permissions, wizard, updates and going back |
 | [Server](homeassistant/README.md) | Home Assistant with Docker, devices and cameras |
-| [Set up the dashboard](docs/configurar.md) | Home Assistant, Homepage and direct polling |
+| [Set up the dashboard](docs/configurar.md) | Home Assistant, Homepage, direct polling and cameras |
 | [Remote control](docs/control-remoto.md) | QR, what each person can do and turning the TV on |
 | [Development](docs/desarrollo.md) | Building, testing and publishing |
 
