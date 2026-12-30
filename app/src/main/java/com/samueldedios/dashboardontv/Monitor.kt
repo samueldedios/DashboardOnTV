@@ -27,31 +27,38 @@ data class Reading(
 /** Consulta cada equipo a su ritmo, solo mientras el panel está en pantalla. */
 class Monitor(private val store: Store, private val client: Source, private val probe: (DeviceConfig) -> Reading) {
     private val readings = ConcurrentHashMap<String, Pair<DeviceConfig, Reading>>()
-    private val due = ConcurrentHashMap<String, Long>()
+    private val due: MutableMap<String, Long> = ConcurrentHashMap() // con el tipo general: el de Java 8 falla en Android 6
     private val busy = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
     private var clock: ScheduledExecutorService? = null
-    private var pool: ExecutorService? = null
-    @Volatile private var syncDue = 0L
+    /** Un grupo de hilos por servidor: si uno tarda en responder, no frena al otro. */
+    private var pools: Map<String, ExecutorService> = emptyMap()
+
+    private class Health {
+        @Volatile var problem: String? = null
+        @Volatile var answered = 0L
+        @Volatile var syncDue = 0L
+    }
+    private val health = mapOf("ha" to Health(), "homepage" to Health())
     @Volatile var changed: () -> Unit = {}
     /** Avisa cuando cambia la lista de equipos, no solo sus lecturas. */
     @Volatile var listChanged: () -> Unit = {}
     /** Por qué el servidor no está dando datos; null si todo va bien. */
-    @Volatile var problem: String? = null
-        private set
+    fun problem(kind: String) = health.getValue(kind).problem
     /** Cuándo respondió el servidor por última vez, en milisegundos; 0 si todavía no lo hizo. */
-    @Volatile var answered = 0L
-        private set
+    fun answered(kind: String) = health.getValue(kind).answered
 
-    init { client.pushed = { id -> if (id == null) due.clear() else refresh(id) } }
+    init { client.pushed = { id -> if (id == null) forget("ha") else refresh(id) } }
 
-    /** El servidor no responde y hay equipos para consultar directamente. */
-    val fallback get() = store.config.run { server.on && problem != null && devices.isNotEmpty() }
+    private fun down(c: Config) = c.active.map { it.kind }.filterTo(HashSet()) { problem(it) != null }
 
-    fun devices(): List<DeviceConfig> = store.config.run { if (server.on && !fallback) server.devices else devices }
+    /** Ningún servidor responde y hay equipos para consultar directamente. */
+    val fallback get() = store.config.run { active.isNotEmpty() && down(this).size == active.size && devices.isNotEmpty() }
+
+    fun devices(): List<DeviceConfig> = store.config.run { if (active.isNotEmpty() && !fallback) shown(down(this)) else devices }
 
     fun reading(id: String): Reading {
         val (measured, reading) = readings[id] ?: return Reading.NONE
-        val now = store.config.run { devices + server.devices }.find { it.id == id } ?: return Reading.NONE
+        val now = store.config.run { devices + ha.devices + homepage.devices }.find { it.id == id } ?: return Reading.NONE
         // Una lectura de otra dirección ya no vale.
         return if (now.address == measured.address && now.type == measured.type) reading else Reading.NONE
     }
@@ -59,14 +66,14 @@ class Monitor(private val store: Store, private val client: Source, private val 
     @Synchronized fun start() {
         if (clock != null) return
         due.clear()
-        syncDue = 0
-        pool = Executors.newFixedThreadPool(4)
+        health.values.forEach { it.syncDue = 0 }
+        pools = mapOf("" to Executors.newFixedThreadPool(4), "ha" to Executors.newFixedThreadPool(2), "homepage" to Executors.newFixedThreadPool(4))
         clock = Executors.newSingleThreadScheduledExecutor().apply { scheduleWithFixedDelay(::tick, 0, 1000, TimeUnit.MILLISECONDS) }
     }
 
     @Synchronized fun stop() {
         clock?.shutdownNow(); clock = null
-        pool?.shutdownNow(); pool = null
+        pools.values.forEach { it.shutdownNow() }; pools = emptyMap()
         busy.clear()
         client.close()
     }
@@ -76,7 +83,9 @@ class Monitor(private val store: Store, private val client: Source, private val 
 
     fun refresh(id: String) { due.remove(id) }
 
-    fun refreshAll() { problem = null; syncDue = 0; due.clear() }
+    fun refreshAll() { health.values.forEach { it.problem = null; it.syncDue = 0 }; due.clear() }
+
+    private fun forget(kind: String) { due.keys.filter { Server.owner(it) == kind }.forEach(due::remove) }
 
     /** Relee la lista del servidor: cada diez minutos, o cada minuto mientras no responda. */
     private fun sync(h: Server) {
@@ -86,17 +95,18 @@ class Monitor(private val store: Store, private val client: Source, private val 
                 val now = c.server(h.kind)
                 if (now.address != h.address || !now.on) c else c.with(now.copy(services = services, cert = cert))
             }
-            answered = System.currentTimeMillis()
+            health.getValue(h.kind).answered = System.currentTimeMillis()
             null
         } catch (e: Exception) { (e as? Fail)?.code ?: if (h.kind == "ha") "not_ha" else "not_homepage" }
-        if (store.config.server.run { kind == h.kind && address == h.address }) report(next)
+        if (store.config.server(h.kind).run { on && address == h.address }) report(h.kind, next)
     }
 
-    private fun report(next: String?) {
-        if (problem == next) return
-        problem = next
-        due.clear()
-        syncDue = if (next == null) syncDue else System.nanoTime() / 1_000_000 + retry(next)
+    private fun report(kind: String, next: String?) {
+        val now = health.getValue(kind)
+        if (now.problem == next) return
+        now.problem = next
+        forget(kind)
+        if (next != null) now.syncDue = System.nanoTime() / 1_000_000 + retry(next)
         listChanged()
     }
 
@@ -104,12 +114,14 @@ class Monitor(private val store: Store, private val client: Source, private val 
     private fun retry(problem: String) = if (problem == "ha_login") 600_000 else 60_000
 
     private fun read(d: DeviceConfig): Reading {
-        val h = store.config.server
-        val service = h.services.find { it.id == d.id } ?: return probe(d)
-        problem?.let { return lost(d.id, it) }
+        val owner = Server.owner(d.id)
+        if (owner.isEmpty()) return probe(d)
+        val h = store.config.server(owner)
+        val service = h.services.find { it.id == d.id } ?: return Reading.NONE
+        problem(owner)?.let { return lost(d.id, it) }
         val result = client.read(h, service)
-        if (result.error in Server.ERRORS) { report(result.error); return lost(d.id, result.error!!) }
-        answered = System.currentTimeMillis()
+        if (result.error in Server.ERRORS) { report(owner, result.error); return lost(d.id, result.error!!) }
+        health.getValue(owner).answered = System.currentTimeMillis()
         return result
     }
 
@@ -123,18 +135,20 @@ class Monitor(private val store: Store, private val client: Source, private val 
     }
 
     private fun tick() {
-        val pool = pool ?: return
+        val pools = pools.ifEmpty { return }
         val now = System.nanoTime() / 1_000_000
-        val server = store.config.server
-        if (server.on && now >= syncDue && busy.add("server")) {
-            syncDue = now + (problem?.let(::retry) ?: 600_000)
-            runCatching { pool.execute { try { sync(server) } finally { busy.remove("server") } } }.onFailure { busy.remove("server") }
+        for (server in store.config.active) {
+            val state = health.getValue(server.kind)
+            if (now < state.syncDue || !busy.add(server.kind)) continue
+            state.syncDue = now + (state.problem?.let(::retry) ?: 600_000)
+            runCatching { pools.getValue(server.kind).execute { try { sync(server) } finally { busy.remove(server.kind) } } }
+                .onFailure { busy.remove(server.kind) }
         }
         for (d in devices()) {
             if (now < (due[d.id] ?: Long.MIN_VALUE) || !busy.add(d.id)) continue
             due[d.id] = now + d.every * 1000L
             runCatching {
-                pool.execute {
+                pools.getValue(Server.owner(d.id)).execute {
                     try {
                         val result = try { read(d) } catch (e: Exception) { Reading(State.ERROR, error = "unknown") }
                         if (Thread.currentThread().isInterrupted) return@execute
