@@ -29,6 +29,12 @@ jobs:
           distribution: temurin
           java-version: 17
           cache: gradle
+      # Robolectric baja Android de Maven Central, que a veces rechaza la descarga.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('app/build.gradle.kts') }}
+          restore-keys: robolectric-
       - name: Iniciar el televisor simulado
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
