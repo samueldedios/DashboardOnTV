@@ -43,13 +43,17 @@ adb shell am start -W -n $app/.MainActivity
 # El asistente inicial. Mientras está abierto no debe instalarse nada.
 tap 'text="Next"'
 tap 'text="Later"'
-# Con el control: abajo está la contraseña y, a su derecha, la repetición.
-tap 'content-desc="User"'
-sleep 1; adb shell input text admin
-adb shell input keyevent KEYCODE_DPAD_DOWN
-sleep 1; adb shell input text prueba1234
-adb shell input keyevent KEYCODE_DPAD_RIGHT
-sleep 1; adb shell input text prueba1234
+# Con un teclado en pantalla abierto, las flechas mueven sus teclas: se toca cada campo y se cierra con Atrás.
+fill() {
+  tap "content-desc=\"$1\""
+  sleep 1
+  if adb shell dumpsys input_method | grep -q 'mInputShown=true'; then adb shell input keyevent KEYCODE_BACK; sleep 1; fi
+  adb shell input text "$2"
+  sleep 1
+}
+fill 'User' admin
+fill 'Password' prueba1234
+fill 'Repeat the password' prueba1234
 shot asistente
 tap 'text="Create"'
 tap 'text="Finish"'

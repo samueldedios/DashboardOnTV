@@ -6,6 +6,7 @@ on:
     branches: [develop, main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -29,6 +30,12 @@ jobs:
           distribution: temurin
           java-version: 17
           cache: gradle
+      # Robolectric baja Android de Maven Central, que a veces rechaza la descarga.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('app/build.gradle.kts') }}
+          restore-keys: robolectric-
       - name: Iniciar el televisor simulado
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
@@ -49,14 +56,17 @@ jobs:
           retention-days: 7
 
   # Cada cambio de la app en develop o main sale como una versión que las TV instalan solas.
-  publicar:
-    name: Publicar versión
+  # Se compila en un trabajo sin secretos: Gradle y sus dependencias nunca ven la firma.
+  compilar:
+    name: Compilar versión
     needs: pruebas
-    if: github.event_name == 'push'
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    permissions:
-      contents: write
+    outputs:
+      publicar: ${{ steps.decidir.outputs.publicar }}
+      sufijo: ${{ steps.decidir.outputs.sufijo }}
+      anterior: ${{ steps.decidir.outputs.anterior }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,16 +75,11 @@ jobs:
       - name: Decidir si hay algo que publicar
         id: decidir
         env:
-          KEYSTORE: ${{ secrets.FIRMA_KEYSTORE }}
           RAMA: ${{ github.ref_name }}
           # El número crece con cada ejecución, en las dos ramas. Si se renombra este archivo vuelve
           # a 1 y las TV dejarían de actualizarse: habría que subir la base.
           NUMERO: ${{ github.run_number }}
         run: |
-          if [ -z "$KEYSTORE" ]; then
-            echo "::warning::Falta el secreto FIRMA_KEYSTORE: no se publica la versión."
-            exit 0
-          fi
           if [ "$RAMA" = main ]; then sufijo=; patron='^v[0-9.]+$'; else sufijo=-dev; patron='^v[0-9.]+-dev$'; fi
           anterior=$(git tag -l 'v*' | grep -E "$patron" | sort -t. -k3 -n | tail -1 || true)
           if [ -n "$anterior" ] && git diff --quiet "$anterior" HEAD -- app gradle '*.gradle.kts' gradle.properties; then
@@ -87,25 +92,67 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - name: Compilar, firmar y publicar
+      - name: Compilar sin firmar
         if: steps.decidir.outputs.publicar
         env:
-          KEYSTORE: ${{ secrets.FIRMA_KEYSTORE }}
-          FIRMA_CLAVE: ${{ secrets.FIRMA_CLAVE }}
-          FIRMA_ARCHIVO: ${{ runner.temp }}/firma.keystore
           NUMERO: ${{ steps.decidir.outputs.numero }}
           SUFIJO: ${{ steps.decidir.outputs.sufijo }}
-          ANTERIOR: ${{ steps.decidir.outputs.anterior }}
-          GH_TOKEN: ${{ github.token }}
+        run: ./gradlew --no-daemon assembleRelease -Pnumero="$NUMERO" -Psufijo="$SUFIJO"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.decidir.outputs.publicar
+        with:
+          name: sin-firmar
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          retention-days: 1
+
+  publicar:
+    name: Publicar versión
+    needs: compilar
+    if: needs.compilar.outputs.publicar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # GitHub entrega los secretos de este entorno solo a develop y main (tools/crear_clave.ps1 lo configura).
+    environment: publicar
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sin-firmar
+      - name: Firmar
+        id: firmar
+        env:
+          FIRMA_KEYSTORE: ${{ secrets.FIRMA_KEYSTORE }}
+          FIRMA_CLAVE: ${{ secrets.FIRMA_CLAVE }}
+          SUFIJO: ${{ needs.compilar.outputs.sufijo }}
         run: |
-          printf %s "$KEYSTORE" | base64 -d > "$FIRMA_ARCHIVO"
-          ./gradlew --no-daemon assembleRelease -Pnumero="$NUMERO" -Psufijo="$SUFIJO"
-          rm "$FIRMA_ARCHIVO"
+          if [ -z "$FIRMA_KEYSTORE" ] || [ -z "$FIRMA_CLAVE" ]; then
+            echo "::warning::Faltan los secretos de la firma en el entorno publicar: no se publica la versión."
+            exit 0
+          fi
+          # Solo letras y números: descarta saltos de línea o marcas que agregue la consola al cargarla.
+          FIRMA_CLAVE=$(printf %s "$FIRMA_CLAVE" | LC_ALL=C tr -dc 'A-Za-z0-9')
           tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
-          apk=app/build/outputs/apk/release/app-release.apk
-          "$tools/apksigner" verify --print-certs "$apk"
-          version=$("$tools/aapt2" dump badging "$apk" | sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p")
-          mv "$apk" "dashboardontv-$version.apk"
-          if [ -n "$ANTERIOR" ]; then git log --no-merges --format='- %s' "$ANTERIOR..HEAD" > notas.md; else git log -1 --format='- %s' > notas.md; fi
-          gh release create "v$version" "dashboardontv-$version.apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "DashboardOnTV $version" --notes-file notas.md ${SUFIJO:+--prerelease}
+          clave="$RUNNER_TEMP/firma.p12"
+          trap 'rm -f "$clave"' EXIT
+          (umask 077; printf %s "$FIRMA_KEYSTORE" | LC_ALL=C tr -dc 'A-Za-z0-9+/=' | base64 -d > "$clave")
+          "$tools/apksigner" sign --ks "$clave" --ks-type PKCS12 --ks-pass env:FIRMA_CLAVE --out firmado.apk app-release-unsigned.apk
+          "$tools/apksigner" verify --print-certs firmado.apk
+          version=$("$tools/aapt2" dump badging firmado.apk | sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p")
+          mv firmado.apk "dashboardontv-$version.apk"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Publicar en Releases
+        if: steps.firmar.outputs.version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.firmar.outputs.version }}
+          SUFIJO: ${{ needs.compilar.outputs.sufijo }}
+          ANTERIOR: ${{ needs.compilar.outputs.anterior }}
+        run: |
+          git log --no-merges --format='- %s' "${ANTERIOR:+$ANTERIOR..}HEAD" > notas.md
+          gh release create "v$VERSION" "dashboardontv-$VERSION.apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "DashboardOnTV $VERSION" --notes-file notas.md ${SUFIJO:+--prerelease}
