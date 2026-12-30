@@ -382,12 +382,13 @@ class MainActivity : Activity() {
 
     // --- Asistente inicial ---
 
-    private class Permission(val name: Int, val help: Int, val done: Boolean, val ask: () -> Unit)
+    private class Permission(val name: Int, val help: Int, val done: Boolean, val required: Boolean = false, val ask: () -> Unit)
 
     /** Lo que se puede conceder desde la propia TV. Lo que el fabricante bloquee queda para ADB. */
     private fun permissions() = listOfNotNull(
+        // En varios Google TV, el botón Inicio abre el launcher de Google aunque el nuestro esté definido como inicio.
+        Permission(R.string.enable_home_key, R.string.home_key_help, HomeKeyService.running, required = true) { open(ACTION_ACCESSIBILITY_SETTINGS) },
         Permission(R.string.set_home, R.string.set_home_help, Device.homePackage(this) == packageName) { askHome() },
-        Permission(R.string.enable_home_key, R.string.home_key_help, HomeKeyService.running) { open(ACTION_ACCESSIBILITY_SETTINGS) },
         Permission(R.string.stay_awake, R.string.stay_awake_help, getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) { askAwake() },
         if (Build.VERSION.SDK_INT < 26) null
         else Permission(R.string.install_updates, R.string.install_updates_help, Updater.get(this).trusted()) {
@@ -446,7 +447,7 @@ class MainActivity : Activity() {
                     addView(text(14f, look.ink, getString(p.name), look.bold))
                     addView(text(11.5f, look.dim, getString(p.help)).apply { maxLines = 2 })
                 }, weighted(1f))
-                addView(text(12.5f, if (p.done) look.ok else look.warn, getString(if (p.done) R.string.granted else R.string.grant), look.bold).apply { setPadding(dp(14), 0, 0, 0) })
+                addView(text(12.5f, if (p.done) look.ok else look.warn, getString(if (p.done) R.string.granted else if (p.required) R.string.required else R.string.grant), look.bold).apply { setPadding(dp(14), 0, 0, 0) })
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
         }
         buttons(R.string.next to { turn(1) })
@@ -474,8 +475,12 @@ class MainActivity : Activity() {
         }
         paragraph(getString(R.string.welcome_user_help))
         field("user", getString(R.string.user), "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
-        field("password", getString(R.string.password), getString(R.string.password_hint), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
-        field("again", getString(R.string.password_again), "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        // Una al lado de la otra: apiladas, la segunda queda fuera de la pantalla en algunas TV.
+        addView(line().apply {
+            fun half(add: LinearLayout.() -> Unit) = addView(column().apply(add), weighted(1f).apply { marginEnd = dp(12) })
+            half { field("password", getString(R.string.password), getString(R.string.password_hint), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD) }
+            half { field("again", getString(R.string.password_again), "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD) }
+        })
         problemLine()
         buttons(R.string.create to {
             if (typed["password"] != typed["again"]) { problem = getString(R.string.error_passwords); render() }
@@ -552,7 +557,7 @@ class MainActivity : Activity() {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             })
-        }, LinearLayout.LayoutParams(dp(460), dp(44)).apply { bottomMargin = dp(12) })
+        }, LinearLayout.LayoutParams(dp(400), dp(44)).apply { bottomMargin = dp(12) })
     }
 
     private fun setup() = page(R.string.diagnostics) {

@@ -80,13 +80,14 @@
     <string name="diagnostics_open">Diagnóstico</string>
     <string name="welcome_step">Passo %1$d de %2$d</string>
     <string name="welcome_permissions">Permissões</string>
-    <string name="welcome_permissions_help">Escolha cada uma para concedê-la na TV. Você pode continuar sem elas e voltar depois.</string>
+    <string name="welcome_permissions_help">A primeira é necessária para voltar aqui com o botão Início. As outras podem esperar.</string>
     <string name="welcome_adb">Se a TV não abrir a tela ou mostrar a opção bloqueada, essa permissão é concedida em um computador com ADB. Os comandos estão no guia de instalação.</string>
     <string name="set_home_help">A TV inicia com o DashboardOnTV.</string>
-    <string name="home_key_help">O botão Início sempre volta aqui, mesmo que a marca mantenha a própria tela inicial.</string>
+    <string name="home_key_help">Sem ela, muitas TVs abrem a tela inicial do Google ao pressionar Início.</string>
     <string name="stay_awake">Responder em repouso</string>
     <string name="stay_awake_help">Permite ligar a TV pelo celular.</string>
     <string name="granted">Concedida</string>
+    <string name="required">Necessária</string>
     <string name="grant">Conceder</string>
     <string name="next">Avançar</string>
     <string name="later">Mais tarde</string>

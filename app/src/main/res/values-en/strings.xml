@@ -80,13 +80,14 @@
     <string name="diagnostics_open">Diagnostics</string>
     <string name="welcome_step">Step %1$d of %2$d</string>
     <string name="welcome_permissions">Permissions</string>
-    <string name="welcome_permissions_help">Select each one to grant it on the TV. You can continue without them and come back later.</string>
+    <string name="welcome_permissions_help">The first one is needed to return here with the Home button. The others can wait.</string>
     <string name="welcome_adb">If the TV does not open the screen or shows the option blocked, that permission is granted from a computer with ADB. The commands are in the installation guide.</string>
     <string name="set_home_help">The TV starts with DashboardOnTV.</string>
-    <string name="home_key_help">The Home button always returns here, even if the brand keeps its own home.</string>
+    <string name="home_key_help">Without it, many TVs open the Google home when you press Home.</string>
     <string name="stay_awake">Answer in standby</string>
     <string name="stay_awake_help">Lets you turn the TV on from the phone.</string>
     <string name="granted">Granted</string>
+    <string name="required">Required</string>
     <string name="grant">Grant</string>
     <string name="next">Next</string>
     <string name="later">Later</string>

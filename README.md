@@ -22,7 +22,7 @@ Se puede repetir desde "Control en el celular", "Diagnóstico".
 | Permiso | Desde la TV | Si la TV no lo permite |
 |---|---|---|
 | Pantalla de inicio | Solo si el fabricante conserva esa opción. Muchos equipos con Google TV la quitan. | `set-home-activity`, más abajo |
-| Botón Inicio (accesibilidad) | En Ajustes, Accesibilidad. | Si aparece bloqueado (Android 13 o posterior): `adb shell appops set com.samueldedios.dashboardontv ACCESS_RESTRICTED_SETTINGS allow`, y se repite al reinstalar |
+| Botón Inicio (accesibilidad), necesario | En Ajustes, Accesibilidad. | Si aparece bloqueado (Android 13 o posterior): `adb shell appops set com.samueldedios.dashboardontv ACCESS_RESTRICTED_SETTINGS allow`, y se repite al reinstalar |
 | Instalar actualizaciones | Con el botón del asistente, u Orígenes desconocidos en Ajustes. | `adb shell appops set com.samueldedios.dashboardontv REQUEST_INSTALL_PACKAGES allow` |
 | Responder en reposo | Con el botón del asistente. | `adb shell dumpsys deviceidle whitelist +com.samueldedios.dashboardontv` |
 
@@ -54,7 +54,7 @@ Define DashboardOnTV como inicio:
 adb shell cmd package set-home-activity --user 0 com.samueldedios.dashboardontv/.MainActivity
 ```
 
-Presiona Inicio en el control. Si vuelve la pantalla original, activa la captura del botón. Primero mira qué servicios de accesibilidad ya están activos:
+Activa también la captura del botón Inicio. Sin ella, en Android TV 11 y 12 emulados el botón abrió el launcher de Google aunque el comando anterior respondió "Success". Primero mira qué servicios de accesibilidad ya están activos:
 
 ```shell
 adb shell settings get secure enabled_accessibility_services

@@ -43,13 +43,13 @@ adb shell am start -W -n $app/.MainActivity
 # El asistente inicial. Mientras está abierto no debe instalarse nada.
 tap 'text="Next"'
 tap 'text="Later"'
-# Con el control se baja de un campo al siguiente y la pantalla se desplaza sola.
+# Con el control: abajo está la contraseña y, a su derecha, la repetición.
 tap 'content-desc="User"'
-for value in admin prueba1234 prueba1234; do
-  sleep 1
-  adb shell input text "$value"
-  adb shell input keyevent KEYCODE_DPAD_DOWN
-done
+sleep 1; adb shell input text admin
+adb shell input keyevent KEYCODE_DPAD_DOWN
+sleep 1; adb shell input text prueba1234
+adb shell input keyevent KEYCODE_DPAD_RIGHT
+sleep 1; adb shell input text prueba1234
 shot asistente
 tap 'text="Create"'
 tap 'text="Finish"'
