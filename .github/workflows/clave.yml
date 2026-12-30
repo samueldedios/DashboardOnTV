@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Comprueba en Windows que tools/crear_clave.ps1 crea una clave con la que se puede firmar la app.
+name: Prueba de la clave de firma
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [develop, 'actualizacion-**']
+    paths:
+      - tools/crear_clave.ps1
+      - tools/gh_simulado.py
+      - .github/workflows/clave.yml
+
+permissions:
+  contents: read
+
+jobs:
+  clave:
+    name: Crear una clave de prueba
+    runs-on: windows-2025
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows trae PowerShell 5.1 (powershell); la 7 (pwsh) se instala aparte.
+        consola: [powershell, pwsh]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Crear la clave y firmar con ella
+        env:
+          CONSOLA: ${{ matrix.consola }}
+        run: |
+          "$CONSOLA" -NoProfile -ExecutionPolicy Bypass -File tools/crear_clave.ps1 -Prueba -Carpeta prueba
+          keytool -list -v -keystore prueba/dashboardontv-firma.p12 -storetype PKCS12 -storepass "$(cat prueba/contrasena.txt)" | grep -E 'Owner|Valid|SHA256|Public Key'
+          printf 'hola' > hola.txt && jar cf hola.jar hola.txt
+          alias=$(keytool -list -keystore prueba/dashboardontv-firma.p12 -storepass "$(cat prueba/contrasena.txt)" | grep PrivateKeyEntry | cut -d, -f1)
+          jarsigner -keystore prueba/dashboardontv-firma.p12 -storepass "$(cat prueba/contrasena.txt)" hola.jar "$alias"
+          jarsigner -verify hola.jar | grep 'jar verified'
+      - name: Recorrer el script completo con un GitHub simulado
+        env:
+          CONSOLA: ${{ matrix.consola }}
+        run: |
+          mkdir falso
+          printf '@python "%%~dp0..\\tools\\gh_simulado.py" %%*\r\n' > falso/gh.cmd
+          export PATH="$PWD/falso:$PATH" GH_REGISTRO="$PWD/registro.jsonl"
+          printf 'LISTO\r\n' | "$CONSOLA" -NoProfile -ExecutionPolicy Bypass -File tools/crear_clave.ps1 -Carpeta completa | tee salida.txt
+          python tools/gh_simulado.py --comprobar completa/dashboardontv-firma.p12 salida.txt

@@ -37,15 +37,14 @@ jobs:
           java-version: 17
           cache: gradle
       - name: Compilar con una firma temporal
-        env:
-          FIRMA_ARCHIVO: ${{ runner.temp }}/firma.keystore
-          FIRMA_CLAVE: temporal
         run: |
-          keytool -genkeypair -keystore "$FIRMA_ARCHIVO" -storepass temporal -alias dashboardontv -keyalg RSA -dname CN=prueba
+          clave="$RUNNER_TEMP/firma.p12"
+          keytool -genkeypair -keystore "$clave" -storetype PKCS12 -storepass temporal -alias prueba -keyalg RSA -dname CN=prueba
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
           mkdir -p prueba
           for n in 101 102; do
             ./gradlew assembleRelease -Pnumero=$n -Psufijo=-dev -Ppublicaciones=http://10.0.2.2:8000/releases
-            cp app/build/outputs/apk/release/app-release.apk prueba/$n.apk
+            "$tools/apksigner" sign --ks "$clave" --ks-pass pass:temporal --out prueba/$n.apk app/build/outputs/apk/release/app-release-unsigned.apk
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

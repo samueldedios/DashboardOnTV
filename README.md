@@ -190,7 +190,15 @@ TV_SIMULADA=/tmp/sim ./gradlew testDebugUnitTest
 
 Cada cambio de la app en `develop` o `main` publica solo una versión en Releases, después de pasar las pruebas: `0.7.103-dev` desde `develop`, `0.7.104` desde `main`. El último número lo pone GitHub Actions y siempre crece; los dos primeros se cambian en `app/build.gradle.kts`.
 
-La firma usa dos secretos del repositorio: `FIRMA_KEYSTORE` (el almacén de claves en base64) y `FIRMA_CLAVE` (su contraseña). Sin ellos no se publica. Si se pierde la clave, las TV no podrán actualizarse y habrá que reinstalar la app.
+Se compila en un trabajo sin secretos y se firma en otro. Los secretos de la firma, `FIRMA_KEYSTORE` (la clave en base64) y `FIRMA_CLAVE` (su contraseña), están en el entorno `publicar`, que GitHub solo entrega a las ramas `develop` y `main`. Sin ellos no se publica.
+
+La clave se crea una sola vez, en la PC de quien publica (Windows):
+
+```shell
+powershell -ExecutionPolicy Bypass -File .\tools\crear_clave.ps1
+```
+
+El script guarda una copia cifrada en Documentos y deja la contraseña en el portapapeles para un gestor de contraseñas. Si se pierde la clave, las TV no podrán actualizarse y habrá que reinstalar la app.
 
 ## Licencia
 

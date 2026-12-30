@@ -17,16 +17,7 @@ android {
             .getOrElse("https://api.github.com/repos/samueldedios/DashboardOnTV/releases")}\"")
     }
     buildFeatures.buildConfig = true
-    // La clave de firma nunca va en el repositorio. Sin ella, la versión release queda sin firmar.
-    System.getenv("FIRMA_ARCHIVO")?.let { path ->
-        val key = signingConfigs.create("publicar") {
-            storeFile = file(path)
-            storePassword = System.getenv("FIRMA_CLAVE")
-            keyAlias = "dashboardontv"
-            keyPassword = System.getenv("FIRMA_CLAVE")
-        }
-        buildTypes.getByName("release").signingConfig = key
-    }
+    // La versión release sale sin firmar: la firma GitHub Actions, fuera de Gradle.
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
