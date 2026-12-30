@@ -1,0 +1,38 @@
+# Servidor de DashboardOnTV. Copia ejemplo.env como .env y pon tus datos antes de iniciar.
+#   docker compose up -d                      solo Home Assistant
+#   docker compose --profile camaras up -d    Home Assistant y el video de las cámaras
+services:
+  homeassistant:
+    container_name: homeassistant
+    image: ghcr.io/home-assistant/home-assistant:2026.12.4
+    # Usa la red de la máquina para encontrar equipos y hacer ping.
+    network_mode: host
+    restart: unless-stopped
+    stop_grace_period: 60s
+    environment:
+      TZ: ${TZ:-America/Lima}
+    volumes:
+      - ./config:/config
+      - /etc/localtime:/etc/localtime:ro
+
+  # Une las cuatro cámaras en un solo video para que la TV decodifique uno y no cuatro.
+  camaras:
+    container_name: camaras
+    image: alexxit/go2rtc:1.11.0
+    profiles: [camaras]
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-America/Lima}
+      VIDEO_CLAVE: ${VIDEO_CLAVE:-}
+      CAMARA_1: ${CAMARA_1:-}
+      CAMARA_2: ${CAMARA_2:-}
+      CAMARA_3: ${CAMARA_3:-}
+      CAMARA_4: ${CAMARA_4:-}
+      NOMBRE_1: ${NOMBRE_1:-Cámara 1}
+      NOMBRE_2: ${NOMBRE_2:-Cámara 2}
+      NOMBRE_3: ${NOMBRE_3:-Cámara 3}
+      NOMBRE_4: ${NOMBRE_4:-Cámara 4}
+    volumes:
+      - ./camaras/go2rtc.yaml:/config/go2rtc.yaml:ro
+      - ./camaras/mosaico.py:/config/mosaico.py:ro
