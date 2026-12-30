@@ -50,6 +50,8 @@ adb shell input keyevent KEYCODE_DPAD_DOWN
 sleep 1; adb shell input text prueba1234
 adb shell input keyevent KEYCODE_DPAD_RIGHT
 sleep 1; adb shell input text prueba1234
+# Android 14 puede volver a mostrar un teclado: Atrás lo cierra y deja ver los botones.
+if adb shell dumpsys input_method | grep -q 'mInputShown=true'; then echo "Teclado abierto"; adb shell input keyevent KEYCODE_BACK; sleep 2; fi
 shot asistente
 tap 'text="Create"'
 tap 'text="Finish"'

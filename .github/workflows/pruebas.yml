@@ -112,6 +112,6 @@ jobs:
           "$tools/apksigner" verify --print-certs "$apk"
           version=$("$tools/aapt2" dump badging "$apk" | sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p")
           mv "$apk" "dashboardontv-$version.apk"
-          if [ -n "$ANTERIOR" ]; then git log --no-merges --format='- %s' "$ANTERIOR..HEAD" > notas.md; else git log -1 --format='- %s' > notas.md; fi
+          git log --no-merges --format='- %s' "${ANTERIOR:+$ANTERIOR..}HEAD" > notas.md
           gh release create "v$version" "dashboardontv-$version.apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "DashboardOnTV $version" --notes-file notas.md ${SUFIJO:+--prerelease}
