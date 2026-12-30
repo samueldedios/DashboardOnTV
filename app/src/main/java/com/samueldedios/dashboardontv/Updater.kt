@@ -187,7 +187,7 @@ class Updater private constructor(private val app: Context) {
         }, 2000)
     }
 
-    /** Aviso de tres segundos. No toma el foco ni tapa el contenido. */
+    /** Aviso de tres segundos. No toma el foco, así que se puede seguir usando el control. */
     private fun popup(message: String) = main.post {
         val activity = screen.get()?.takeIf { MainActivity.visible && !it.isDestroyed } ?: return@post
         val look = Look(activity, Panel.get(activity).store.config.settings)

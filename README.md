@@ -2,20 +2,25 @@
 
 Launcher minimalista para televisores TCL, Google TV, Android TV y TV box (Android 6 o posterior).
 
-Demo 0.6, en español, inglés y portugués. La pantalla de inicio reúne las entradas HDMI que el equipo expone, las apps instaladas y el estado de la red y los equipos. Desde el celular o la PC se configura todo y se usa un control remoto web con PIN.
+Demo 0.7, en español, inglés y portugués. La pantalla de inicio reúne las entradas HDMI que el equipo expone, las apps instaladas y el estado de la red y los equipos. Desde el celular o la PC se configura todo y se usa un control remoto web con PIN.
 
 La primera vez muestra **datos de ejemplo**, con un aviso en pantalla. Se apagan al conectar Home Assistant u Homepage, o al agregar el primer equipo real.
 
 ## Instalar por ADB
 
-Si instalaste la versión 0.1 o 0.2 (SDC Launcher), primero devuelve el inicio al launcher original y desinstálala con `adb uninstall com.samueldedios.sdclauncher`.
+Descarga el APK más reciente de [Releases](https://github.com/samueldedios/DashboardOnTV/releases).
+
+Si tienes una versión anterior a la 0.7, desinstálala una única vez, porque cambió la firma: devuelve el inicio al launcher original y usa `adb uninstall com.samueldedios.dashboardontv` (o `com.samueldedios.sdclauncher`, en la 0.1 y la 0.2). Se pierde la configuración guardada en la TV.
 
 Activa la depuración en la TV (Ajustes, opciones para desarrolladores) y conecta la PC a la misma red.
 
 ```shell
 adb connect IP_DE_LA_TV:5555
-adb install -r dashboardontv-0.6.apk
+adb install -r dashboardontv-VERSION.apk
+adb shell appops set com.samueldedios.dashboardontv REQUEST_INSTALL_PACKAGES allow
 ```
+
+La última línea autoriza a la app a instalar sus propias [actualizaciones](#actualizaciones).
 
 Anota el launcher actual antes de cambiarlo. Lo necesitarás para volver atrás:
 
@@ -45,6 +50,22 @@ adb shell settings put secure accessibility_enabled 1
 Si ya hay otros servicios, escribe primero esos y agrega el nuestro al final, separado por `:`. De lo contrario quedarían desactivados.
 
 No desactives el launcher original (`pm disable-user`) hasta comprobar que Inicio abre DashboardOnTV, también después de reiniciar.
+
+## Actualizaciones
+
+La app busca versiones nuevas en GitHub al abrirse y cada seis horas. Si hay una, muestra un aviso de tres segundos en el inicio y la instala. Al terminar, otro aviso confirma la versión.
+
+En **Configurar**, **Actualizaciones**, se elige qué recibe cada TV:
+
+- **Desarrollo y estables**: las versiones de las ramas `develop` y `main`. Es la opción inicial.
+- **Solo estables**: las de `main`.
+
+Android no permite volver a una versión anterior. Al pasar a "Solo estables", la TV conserva la versión que tiene hasta que salga una estable más nueva.
+
+| Android | Qué pasa al actualizar |
+| --- | --- |
+| 12 o posterior | Se instala sin preguntar, si se autorizó con el comando `appops` de arriba o en los ajustes de la TV (Orígenes desconocidos). |
+| 11 o anterior | Android pide confirmar en la TV. Se pregunta una sola vez por versión; después se puede pedir desde la web. |
 
 ## Volver atrás
 
@@ -115,6 +136,8 @@ Con `CAPTURAS=carpeta`, las pruebas guardan imágenes de las pantallas de la TV.
 
 Con `HOMEPAGE_REAL=http://servidor:3000` (y `HOMEPAGE_CLAVE`, si tiene contraseña) también se prueba contra un Homepage real. Con `HA_REAL=http://servidor:8123` y `HA_TOKEN`, contra un Home Assistant real.
 
+El flujo "Prueba de actualización" instala una versión en un Android TV emulado (11, 12 y 14) y comprueba que pasa sola a la siguiente.
+
 La prueba de vínculo necesita el televisor simulado:
 
 ```shell
@@ -122,6 +145,12 @@ pip install androidtvremote2 pyopenssl
 mkdir -p /tmp/sim && python tools/tv_simulada.py /tmp/sim &
 TV_SIMULADA=/tmp/sim ./gradlew testDebugUnitTest
 ```
+
+## Publicar una versión
+
+Cada cambio de la app en `develop` o `main` publica solo una versión en Releases, después de pasar las pruebas: `0.7.103-dev` desde `develop`, `0.7.104` desde `main`. El último número lo pone GitHub Actions y siempre crece; los dos primeros se cambian en `app/build.gradle.kts`.
+
+La firma usa dos secretos del repositorio: `FIRMA_KEYSTORE` (el almacén de claves en base64) y `FIRMA_CLAVE` (su contraseña). Sin ellos no se publica. Si se pierde la clave, las TV no podrán actualizarse y habrá que reinstalar la app.
 
 ## Licencia
 
