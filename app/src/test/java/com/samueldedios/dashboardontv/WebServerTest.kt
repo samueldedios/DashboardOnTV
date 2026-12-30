@@ -12,13 +12,13 @@ class WebServerTest {
     private val calls = mutableListOf<String>()
     private val backend = object : Backend {
         override val pin = "123456"
-        override fun page() = "<html>".toByteArray()
-        override fun status() = "{}"
-        override fun apps() = "[]"
-        override fun launch(id: String) { calls += "launch $id" }
-        override fun key(name: String, phase: String) { if (name == "x") throw Fail("unknown_key") else calls += "key $name $phase" }
-        override fun startPairing() = Unit
-        override fun finishPairing(code: String) { calls += "code $code" }
+        override fun file(name: String) = "<html>".toByteArray()
+        override fun handle(route: String, form: Map<String, String>): String? {
+            if (route == "POST key" && form["key"] == "x") throw Fail("unknown_key")
+            if (route != "POST key" && route != "POST launch") return null
+            calls += listOfNotNull(route.removePrefix("POST "), form["key"], form["phase"], form["id"]).joinToString(" ")
+            return "{}"
+        }
     }
     private val web = WebServer(backend, emptySet()) {}.apply { start(listOf(0)) }
 
@@ -49,6 +49,15 @@ class WebServerTest {
         assertEquals("launch app:a.b/.C D", calls.single())
         assertEquals(500 to """{"error":"unknown_key"}""", call("/api/key", "key=x", t))
         assertEquals(404, call("/api/otra", null, t).first)
+    }
+
+    @Test fun rechazaOtrosDominios() {
+        fun status(host: String) = java.net.Socket("127.0.0.1", web.port).use {
+            it.getOutputStream().write("GET / HTTP/1.1\r\nHost: $host\r\n\r\n".toByteArray())
+            it.getInputStream().bufferedReader().readLine().split(" ")[1]
+        }
+        assertEquals("200", status("192.168.1.20:8787"))
+        assertEquals("403", status("malo.example:8787"))
     }
 
     @Test fun bloqueaTrasCincoIntentos() {

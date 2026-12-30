@@ -2,7 +2,9 @@
 
 Launcher minimalista para televisores TCL, Google TV, Android TV y TV box (Android 6 o posterior).
 
-Versión de prueba 0.3, en español, inglés y portugués: muestra las apps instaladas, cambia a las entradas HDMI que el equipo expone, captura el botón Inicio y ofrece un control remoto web con PIN. El panel de red todavía no está incluido.
+Demo 0.4, en español, inglés y portugués. La pantalla de inicio reúne las entradas HDMI que el equipo expone, las apps instaladas y el estado de la red y los equipos. Desde el celular o la PC se configura todo y se usa un control remoto web con PIN.
+
+La primera vez muestra **datos de ejemplo**, con un aviso en pantalla. Se apagan al agregar el primer equipo real.
 
 ## Instalar por ADB
 
@@ -12,7 +14,7 @@ Activa la depuración en la TV (Ajustes, opciones para desarrolladores) y conect
 
 ```shell
 adb connect IP_DE_LA_TV:5555
-adb install -r dashboardontv-0.3.apk
+adb install -r dashboardontv-0.4.apk
 ```
 
 Anota el launcher actual antes de cambiarlo. Lo necesitarás para volver atrás:
@@ -51,6 +53,22 @@ adb shell cmd package set-home-activity --user 0 LAUNCHER_ANOTADO
 adb uninstall com.samueldedios.dashboardontv
 ```
 
+## Configurar el panel
+
+Abre en el navegador la dirección que muestra la TV, ingresa el PIN y entra a **Configurar**. Cada equipo se puede probar antes de guardarlo.
+
+| Tipo | Qué muestra | Dirección |
+| --- | --- | --- |
+| MikroTik (RouterOS 7.1 o posterior) | Tiempo activo, CPU, memoria, alquileres DHCP | `https://192.168.88.1` |
+| AdGuard Home | Consultas, bloqueadas, latencia | `http://192.168.88.2:3000` |
+| qBittorrent | Descarga actual | `http://192.168.88.3:8080` |
+| Ping | Latencia | `1.1.1.1` |
+| Puerto (NAS, NVR, cámara, FileZilla, Docker) | En línea o sin respuesta | `192.168.88.4:554` |
+
+En MikroTik usa un usuario de solo lectura con las políticas `read` y `rest-api` (si responde "Usuario o contraseña incorrectos", agrega `api`). Con HTTPS, la app recuerda el certificado del equipo la primera vez y avisa si cambia. Las contraseñas se guardan cifradas en la TV y la web nunca las devuelve.
+
+El panel solo consulta los equipos mientras está en pantalla.
+
 ## Control remoto web
 
 1. Abre en el celular la dirección que muestra la TV e ingresa el PIN.
@@ -68,6 +86,8 @@ Requiere JDK 17 o posterior y el SDK de Android 35.
 ./gradlew assembleDebug testDebugUnitTest
 ```
 
+Con `CAPTURAS=carpeta`, las pruebas guardan imágenes de las pantallas de la TV.
+
 La prueba de vínculo necesita el televisor simulado:
 
 ```shell
@@ -80,4 +100,4 @@ TV_SIMULADA=/tmp/sim ./gradlew testDebugUnitTest
 
 Copyright (C) 2026 samueldedios. Este programa es software libre bajo la [GPL, versión 3](LICENSE), y se distribuye sin garantía.
 
-El APK incluye la biblioteca estándar de Kotlin (Apache-2.0, compatible con GPL-3.0). JUnit y androidtvremote2 se usan solo en las pruebas y no se distribuyen con la app.
+Los componentes de terceros y sus licencias están en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

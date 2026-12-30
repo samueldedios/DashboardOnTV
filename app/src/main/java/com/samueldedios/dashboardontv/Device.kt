@@ -9,7 +9,9 @@ import android.media.tv.TvContract
 import android.media.tv.TvInputManager
 import android.os.Build
 
-class AppEntry(val label: String, val image: Drawable, val isBanner: Boolean, val launch: Intent)
+class AppEntry(val label: String, val image: Drawable, val isBanner: Boolean, val launch: Intent) {
+    val id get() = "app:" + launch.component!!.flattenToString()
+}
 class InputEntry(val label: String, val open: Intent)
 
 object Device {

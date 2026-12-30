@@ -2,56 +2,73 @@
 package com.samueldedios.dashboardontv
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.Intent
 import android.content.res.ColorStateList
-import android.graphics.Color
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
+import android.os.Handler
+import android.os.Looper
+import android.os.StatFs
+import android.os.SystemClock
+import android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS
+import android.provider.Settings.ACTION_HOME_SETTINGS
+import android.provider.Settings.ACTION_SETTINGS
+import android.text.TextUtils
+import android.text.format.DateFormat
+import android.text.format.Formatter
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.TextClock
 import android.widget.TextView
 import android.widget.Toast
+import java.util.Locale
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
-    private lateinit var status: TextView
-    private lateinit var control: TextView
-    private lateinit var inputsRow: LinearLayout
-    private lateinit var appsGrid: LinearLayout
-    private var inputCount = 0
+    private enum class Page { HOME, APPS, SETUP }
+
+    private val panel by lazy { Panel.get(this) }
+    private val main = Handler(Looper.getMainLooper())
+    private lateinit var root: FrameLayout
+    private lateinit var look: Look
+    private var page = Page.HOME
+    private var apps: List<AppEntry> = emptyList()
+    private var inputs: List<InputEntry> = emptyList()
+    private var loaded = false
     private var loading = 0
-    private var shown: List<String>? = null
+    private var moved = false
+    private val cards = HashMap<String, (Reading) -> Unit>()
+    private var memory: TextView? = null
+    private var storage: TextView? = null
+    private var address: TextView? = null
+    private var diagnostics: TextView? = null
+
+    private val tick = object : Runnable {
+        override fun run() {
+            refreshHeader()
+            if (demo()) refreshCards()
+            main.postDelayed(this, 3000)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val page = column().apply { setPadding(dp(48), dp(27), dp(48), dp(27)) }
-        status = text(14f, "#B6BCC6")
-        inputsRow = column()
-        appsGrid = column()
-        control = text(18f, "#E5E7EB")
-        page.addView(title(R.string.web_title))
-        page.addView(control)
-        page.addView(title(R.string.diagnostics))
-        page.addView(status)
-        page.addView(row(listOf(
-            action(getString(R.string.set_home)) { open(Settings.ACTION_HOME_SETTINGS) },
-            action(getString(R.string.enable_home_key)) { open(Settings.ACTION_ACCESSIBILITY_SETTINGS) },
-            action(getString(R.string.settings)) { open(Settings.ACTION_SETTINGS) },
-        )))
-        page.addView(title(R.string.inputs))
-        page.addView(inputsRow)
-        page.addView(title(R.string.apps))
-        page.addView(appsGrid)
-        setContentView(ScrollView(this).apply { addView(page) })
+        root = FrameLayout(this)
+        setContentView(root)
+        render()
     }
 
     override fun onResume() {
@@ -59,54 +76,326 @@ class MainActivity : Activity() {
         visible = true
         val service = Intent(this, ControlService::class.java)
         runCatching { if (Build.VERSION.SDK_INT >= 26) startForegroundService(service) else startService(service) }
-        showStatus()
+        panel.store.changed = { main.post(::render) }
+        panel.monitor.changed = { main.post(::refreshCards) }
+        panel.monitor.start()
+        render()
         load()
-        control.postDelayed(::showStatus, 1500) // la web tarda un momento en iniciar
+        main.post(tick)
     }
 
     override fun onPause() {
         visible = false
+        panel.monitor.stop()
+        panel.store.changed = {}
+        panel.monitor.changed = {}
+        main.removeCallbacksAndMessages(null)
         super.onPause()
+    }
+
+    /** El botón Inicio vuelve siempre a la primera pantalla. */
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        go(Page.HOME)
     }
 
     /** Lee apps y entradas fuera del hilo de pantalla: en equipos lentos tarda. */
     private fun load() {
         val turn = ++loading
         thread {
-            val inputs = Device.inputs(this)
-            val apps = Device.apps(this)
-            runOnUiThread {
-                if (turn != loading || isDestroyed) return@runOnUiThread
-                val now = inputs.map { it.open.dataString.orEmpty() + it.label } + apps.map { it.launch.component.toString() + it.label }
-                inputCount = inputs.size
-                showStatus()
-                if (now == shown) return@runOnUiThread // conserva el foco si nada cambió
-                shown = now
-                fill(inputsRow, inputs.map { i -> action(i.label) { open(i.open) } })
-                if (inputs.isEmpty()) inputsRow.addView(text(14f, "#B6BCC6").apply {
-                    text = getString(R.string.no_inputs)
-                })
-                fill(appsGrid, apps.map(::tile))
+            val newInputs = Device.inputs(this)
+            val newApps = Device.apps(this)
+            main.post {
+                if (turn != loading || isDestroyed) return@post
+                val same = loaded && newInputs.map { it.label } == inputs.map { it.label } && newApps.map { it.id + it.label } == apps.map { it.id + it.label }
+                inputs = newInputs
+                apps = newApps
+                loaded = true
+                if (!same) render()
             }
         }
     }
 
-    private fun showStatus() {
-        val address = ControlService.addresses().firstOrNull()
-        control.text = when {
-            ControlService.port == 0 -> getString(R.string.web_starting)
-            address == null -> getString(R.string.web_no_network)
-            else -> getString(R.string.web_open, "http://$address:${ControlService.port}", ControlService.pin(this))
+    private fun demo() = panel.store.config.settings.demo
+
+    private fun go(next: Page) {
+        if (page == next) return
+        page = next
+        moved = false
+        render()
+        root.getChildAt(0)?.apply { alpha = 0f; animate().alpha(1f).setDuration(180).start() }
+    }
+
+    // --- Pantallas ---
+
+    /** Rehace la pantalla y devuelve el foco a donde estaba. */
+    private fun render() {
+        val focus = if (moved) root.findFocus()?.tag else null
+        look = Look(this, panel.store.config.settings)
+        cards.clear()
+        memory = null; storage = null; address = null; diagnostics = null
+        root.background = look.background()
+        root.removeAllViews()
+        root.addView(when (page) { Page.HOME -> home(); Page.APPS -> allApps(); Page.SETUP -> setup() }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        refreshHeader()
+        refreshCards()
+        val first = listOfNotNull(focus, apps.firstOrNull()?.id.takeIf { page == Page.APPS }, FIRST, shortcuts().firstOrNull()?.id, "settings", "setup")
+        (first.firstNotNullOfOrNull { root.findViewWithTag<View?>(it) } ?: root).requestFocus()
+    }
+
+    /** Mientras nadie toque el control, el foco espera en la primera app. */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        moved = true
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun home(): View {
+        val hidden = panel.store.config.settings.hidden
+        val content = column().apply { setPadding(dp(40), dp(24), dp(40), dp(24)) }
+        content.addView(header())
+        content.addView(launchRow("inputs" !in hidden, "apps" !in hidden))
+        val devices = if (demo()) Demo.devices else panel.store.config.devices
+        val network = devices.filter { it.group == "network" }
+        val others = devices.filter { it.group == "devices" }
+        val columns = line()
+        if ("network" !in hidden && network.isNotEmpty()) columns.addView(section(R.string.network, grid(network)), weighted(2f))
+        if ("devices" !in hidden && others.isNotEmpty()) columns.addView(section(R.string.devices, list(others)), weighted(1f).apply { if (columns.childCount > 0) marginStart = dp(12) })
+        if (devices.isEmpty()) columns.addView(text(14f, look.dim, getString(R.string.no_devices)))
+        content.addView(columns, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16) })
+        return ScrollView(this).apply { isFillViewport = true; isVerticalScrollBarEnabled = false; isFocusable = false; clipChildren = false; addView(content) }
+    }
+
+    private fun header() = line().apply {
+        gravity = Gravity.CENTER_VERTICAL
+        addView(TextClock(context).apply {
+            format12Hour = "h:mm"; format24Hour = "HH:mm"
+            style(23f, look.ink, look.bold)
+        })
+        addView(TextClock(context).apply {
+            val pattern = DateFormat.getBestDateTimePattern(Locale.getDefault(), "EEEEdMMMM")
+            format12Hour = pattern; format24Hour = pattern
+            style(12f, look.dim, look.regular)
+            setPadding(dp(12), 0, 0, 0)
+        })
+        if (demo()) addView(text(12f, look.warn, getString(R.string.demo_data), look.bold).apply {
+            background = shape(0, look.warn, 1)
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+        }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
+        addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+        memory = text(11f, look.dim).also { addView(it) }
+        storage = text(11f, look.dim).also { it.setPadding(dp(14), 0, dp(14), 0); addView(it) }
+        address = text(11f, look.ink, "", look.bold).also {
+            it.setPadding(dp(12), dp(7), dp(12), dp(7))
+            it.button("setup") { go(Page.SETUP) }
+            addView(it)
+        }
+    }
+
+    /** Entradas y apps comparten una fila; si no caben, se desplaza con el foco. */
+    private fun launchRow(showInputs: Boolean, showApps: Boolean): View {
+        val row = line()
+        val count = (if (showInputs) inputs.size + 1 else 0) + (if (showApps) shortcuts().size + 1 else 0)
+        // Encoge las tarjetas hasta donde se lean, para que la fila entre completa.
+        val width = ((WIDTH - 24 - 8 * count) / maxOf(1, count)).coerceIn(88, 104)
+        fun group(title: Int, tiles: List<View>) {
+            val tilesRow = line()
+            tiles.forEach { tilesRow.addView(it, LinearLayout.LayoutParams(dp(width), dp(50)).apply { marginEnd = dp(8) }) }
+            row.addView(column().apply { addView(heading(title)); addView(tilesRow) }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(12) })
+        }
+        if (showInputs) group(R.string.inputs, inputs.map { input -> iconTile(R.drawable.ic_hdmi, input.label, "in:" + input.label) { open(input.open) } } +
+            iconTile(R.drawable.ic_gear, getString(R.string.settings), "settings") { open(ACTION_SETTINGS) })
+        if (showApps) group(R.string.apps_short, shortcuts().map { app -> appTile(app, false) } +
+            iconTile(R.drawable.ic_grid, getString(R.string.all_apps), "all") { go(Page.APPS) })
+        return HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false; isFocusable = false
+            clipChildren = false; clipToPadding = false
+            addView(row)
+            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) }
+        }
+    }
+
+    /** Las apps fijadas desde la web; mientras no haya ninguna, las primeras instaladas. */
+    private fun shortcuts(): List<AppEntry> {
+        val pinned = panel.store.config.settings.pinned.mapNotNull { id -> apps.find { it.id == id } }
+        return pinned.ifEmpty { apps.take(3) }
+    }
+
+    private fun section(title: Int, body: View) = column().apply {
+        addView(heading(title))
+        addView(body)
+    }
+
+    private fun grid(devices: List<DeviceConfig>) = column().apply {
+        devices.chunked(2).forEachIndexed { i, pair ->
+            addView(line().apply {
+                pair.forEachIndexed { j, d -> addView(card(d), LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { if (j > 0) marginStart = dp(8) }) }
+                if (pair.size == 1) addView(View(context), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = dp(8) })
+            }, height(88, 8, i))
+        }
+    }
+
+    private fun list(devices: List<DeviceConfig>) = column().apply {
+        devices.forEachIndexed { i, d -> addView(row(d), height(46, 6, i)) }
+    }
+
+    /** Alto fijo por fila; con texto grande crece y el panel se desplaza. */
+    private fun height(size: Int, gap: Int, index: Int) =
+        LinearLayout.LayoutParams(MATCH_PARENT, dp((size * maxOf(1f, look.scale)).toInt())).apply { if (index > 0) topMargin = dp(gap) }
+
+    private fun card(d: DeviceConfig): View = column().apply {
+        setPadding(dp(13), dp(9), dp(13), dp(9))
+        button("dev:" + d.id) { panel.monitor.refresh(d.id) }
+        val dot = View(context)
+        addView(line().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(icon(deviceIcon(d), look.dim), LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(9) })
+            addView(column().apply {
+                addView(text(13f, look.ink, d.name, look.bold))
+                addView(text(10.5f, look.dim, getString(typeName(d.type))))
+            }, weighted(1f))
+            addView(dot, LinearLayout.LayoutParams(dp(8), dp(8)))
+        })
+        addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
+        val values = line()
+        addView(values)
+        cards[d.id] = { r ->
+            dot.background = circle(color(r.state))
+            val items = if (r.state == State.OK) r.metrics.map { it.value to getString(metricName(it.label)) } else listOf(stateText(r) to "")
+            // Reutiliza los textos si la forma no cambió: evita rehacer la pantalla en cada lectura.
+            if (values.childCount != items.size) {
+                values.removeAllViews()
+                items.forEach { _ ->
+                    values.addView(column().apply { addView(text(15f, look.ink, "", look.bold)); addView(text(10.5f, look.dim)) }, weighted(1f))
+                }
+            }
+            items.forEachIndexed { i, (value, label) ->
+                val cell = values.getChildAt(i) as ViewGroup
+                (cell.getChildAt(0) as TextView).run { text = value; setTextColor(if (r.state == State.OK) look.ink else color(r.state)) }
+                (cell.getChildAt(1) as TextView).text = label
+            }
+        }
+    }
+
+    private fun row(d: DeviceConfig): View = line().apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(12), 0, dp(12), 0)
+        button("dev:" + d.id) { panel.monitor.refresh(d.id) }
+        addView(icon(deviceIcon(d), look.dim), LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(9) })
+        addView(text(12.5f, look.ink, d.name, look.bold), weighted(1f))
+        val status = text(11f, look.dim)
+        val dot = View(context)
+        addView(status, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8); marginEnd = dp(8) })
+        addView(dot, LinearLayout.LayoutParams(dp(8), dp(8)))
+        cards[d.id] = { r ->
+            dot.background = circle(color(r.state))
+            status.text = r.metrics.find { r.state == State.OK && it.label == "download" }?.let { "↓ ${it.value}" } ?: stateText(r)
+            status.setTextColor(if (r.state == State.OK) look.dim else color(r.state))
+        }
+    }
+
+    private fun allApps() = page(R.string.apps) {
+        apps.chunked(COLUMNS).forEach { part ->
+            addView(line().apply {
+                part.forEach { addView(appTile(it, true), LinearLayout.LayoutParams(0, dp(92), 1f).apply { setMargins(0, 0, dp(8), dp(8)) }) }
+                repeat(COLUMNS - part.size) { addView(View(context), LinearLayout.LayoutParams(0, 1, 1f).apply { marginEnd = dp(8) }) }
+            })
+        }
+    }
+
+    private fun setup() = page(R.string.web_title) {
+        address = text(17f, look.ink, "", look.bold).also(::addView)
+        addView(heading(R.string.diagnostics).apply { setPadding(0, dp(20), 0, dp(6)) })
+        diagnostics = text(13f, look.dim).also { it.maxLines = 8; it.setLineSpacing(0f, 1.25f); addView(it) }
+        addView(line().apply {
+            fun add(label: Int, action: String) = addView(iconTile(R.drawable.ic_gear, getString(label), action) { open(action) },
+                LinearLayout.LayoutParams(dp(210), dp(48)).apply { marginEnd = dp(8) })
+            add(R.string.set_home, ACTION_HOME_SETTINGS)
+            add(R.string.enable_home_key, ACTION_ACCESSIBILITY_SETTINGS)
+            add(R.string.tv_settings, ACTION_SETTINGS)
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16) })
+    }
+
+    private fun page(title: Int, fill: LinearLayout.() -> Unit): View {
+        val content = column().apply {
+            setPadding(dp(40), dp(24), dp(40), dp(24))
+            addView(line().apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(text(20f, look.ink, getString(title), look.bold), weighted(1f))
+                addView(text(12f, look.ink, getString(R.string.back), look.bold).apply {
+                    setPadding(dp(16), dp(8), dp(16), dp(8)); button(FIRST) { go(Page.HOME) }
+                })
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(16) })
+            fill()
+        }
+        return ScrollView(this).apply { isFillViewport = true; isFocusable = false; addView(content) }
+    }
+
+    // --- Datos en pantalla ---
+
+    private fun refreshCards() {
+        val seconds = SystemClock.elapsedRealtime() / 1000
+        cards.forEach { (id, show) -> show(if (demo()) Demo.reading(id, seconds) else panel.monitor.reading(id)) }
+    }
+
+    private fun refreshHeader() {
+        val info = ActivityManager.MemoryInfo().also { getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
+        memory?.text = getString(R.string.free_ram, Formatter.formatShortFileSize(this, info.availMem))
+        storage?.text = getString(R.string.free_storage, Formatter.formatShortFileSize(this, StatFs(filesDir.path).availableBytes))
+        val ip = ControlService.addresses().firstOrNull()
+        val port = ControlService.port
+        address?.text = when {
+            ip == null -> getString(if (page == Page.SETUP) R.string.web_no_network else R.string.configure_offline)
+            port == 0 -> getString(R.string.web_starting)
+            page == Page.SETUP -> getString(R.string.web_open, "http://$ip:$port", ControlService.pin(this))
+            else -> getString(R.string.configure, "$ip:$port", ControlService.pin(this))
         }
         val home = Device.homePackage(this)
-        status.text = listOf(
+        diagnostics?.text = listOf(
             getString(R.string.diag_device, "${Build.MANUFACTURER} ${Build.MODEL}", Build.VERSION.RELEASE, Build.VERSION.SDK_INT),
             getString(R.string.diag_home, if (home == packageName) getString(R.string.app_name) else home ?: getString(R.string.diag_home_unset)),
-            getString(if (HomeKeyService.running) R.string.diag_key_on else R.string.diag_key_off) +
-                (HomeKeyService.lastKey?.let { " ($it)" } ?: ""),
-            getString(R.string.diag_inputs, inputCount),
+            getString(if (HomeKeyService.running) R.string.diag_key_on else R.string.diag_key_off) + (HomeKeyService.lastKey?.let { " ($it)" } ?: ""),
+            getString(R.string.diag_inputs, inputs.size),
         ).joinToString("\n")
     }
+
+    private fun color(state: State) = when (state) { State.OK -> look.ok; State.WAITING -> look.off; else -> look.bad }
+
+    private fun stateText(r: Reading) = getString(when {
+        r.state == State.OK -> R.string.state_ok
+        r.state == State.DOWN -> R.string.state_down
+        r.state == State.WAITING -> R.string.state_waiting
+        r.error == "bad_login" -> R.string.error_bad_login
+        r.error == "cert_changed" -> R.string.error_cert_changed
+        else -> R.string.error_other
+    })
+
+    private fun metricName(key: String) = when (key) {
+        "queries" -> R.string.metric_queries; "blocked" -> R.string.metric_blocked; "uptime" -> R.string.metric_uptime
+        "cpu" -> R.string.metric_cpu; "memory" -> R.string.metric_memory; "leases" -> R.string.metric_leases
+        "torrents" -> R.string.metric_torrents; "download" -> R.string.metric_download; "upload" -> R.string.metric_upload
+        else -> R.string.metric_latency
+    }
+
+    private fun typeName(type: String) = when (type) {
+        "mikrotik" -> R.string.type_mikrotik; "adguard" -> R.string.type_adguard; "qbittorrent" -> R.string.type_qbittorrent
+        "ping" -> R.string.type_ping; else -> R.string.type_port
+    }
+
+    /** Los equipos vigilados por puerto se distinguen por su nombre. */
+    private fun deviceIcon(d: DeviceConfig) = when (d.type) {
+        "mikrotik" -> R.drawable.ic_router
+        "adguard" -> R.drawable.ic_shield
+        "qbittorrent" -> R.drawable.ic_download
+        "ping" -> R.drawable.ic_globe
+        else -> when {
+            Regex("c[aá]m|nvr|dvr|dahua|hikvision", RegexOption.IGNORE_CASE).containsMatchIn(d.name) -> R.drawable.ic_camera
+            Regex("ftp|filezilla", RegexOption.IGNORE_CASE).containsMatchIn(d.name) -> R.drawable.ic_folder
+            d.name.contains("docker", true) -> R.drawable.ic_box
+            else -> R.drawable.ic_server
+        }
+    }
+
+    // --- Acciones ---
 
     private fun open(action: String) = open(Intent(action))
 
@@ -118,79 +407,101 @@ class MainActivity : Activity() {
         }
     }
 
-    // El launcher es la raíz: Atrás no debe cerrarlo.
+    // El launcher es la raíz: Atrás vuelve a la primera pantalla, pero no la cierra.
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean =
         keyCode == KeyEvent.KEYCODE_BACK || super.onKeyDown(keyCode, event)
 
-    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean =
-        keyCode == KeyEvent.KEYCODE_BACK || super.onKeyUp(keyCode, event)
-
-    private fun tile(app: AppEntry): View = column().apply {
-        clickable { open(app.launch) }
-        setPadding(dp(8), dp(8), dp(8), dp(8))
-        addView(ImageView(context).apply {
-            setImageDrawable(app.image)
-            scaleType = if (app.isBanner) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
-        }, LinearLayout.LayoutParams(MATCH_PARENT, dp(72)))
-        addView(text(12f, "#E5E7EB").apply {
-            text = app.label
-            gravity = Gravity.CENTER
-            isSingleLine = true
-            setPadding(0, dp(6), 0, 0)
-        })
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode != KeyEvent.KEYCODE_BACK) return super.onKeyUp(keyCode, event)
+        go(Page.HOME)
+        return true
     }
 
-    private fun action(label: String, run: () -> Unit): View = text(14f, "#E5E7EB").apply {
-        text = label
+    // --- Piezas ---
+
+    private fun appTile(app: AppEntry, named: Boolean): View = column().apply {
+        contentDescription = app.label
         gravity = Gravity.CENTER
-        setPadding(dp(12), dp(12), dp(12), dp(12))
-        clickable(run)
+        setPadding(dp(6), dp(6), dp(6), dp(6))
+        button(app.id) { open(app.launch) }
+        // La misma imagen puede estar en dos pantallas; cada vista necesita su copia.
+        val image = app.image.constantState?.newDrawable(resources) ?: app.image
+        val picture = ImageView(context).apply { setImageDrawable(image); scaleType = ImageView.ScaleType.FIT_CENTER }
+        if (named || app.isBanner) addView(picture, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        else {
+            orientation = LinearLayout.HORIZONTAL
+            addView(picture, LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginEnd = dp(6) })
+            addView(text(11f, look.ink, app.label, look.bold), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, 1f))
+        }
+        if (named) addView(text(11f, look.ink, app.label).apply { gravity = Gravity.CENTER; setPadding(0, dp(4), 0, 0) })
     }
 
-    private fun View.clickable(run: () -> Unit) {
+    private fun iconTile(image: Int, label: String, tag: String, run: () -> Unit): View = line().apply {
+        gravity = Gravity.CENTER
+        setPadding(dp(8), 0, dp(8), 0)
+        button(tag, run)
+        addView(icon(image, look.ink), LinearLayout.LayoutParams(dp(17), dp(17)).apply { marginEnd = dp(7) })
+        addView(text(12f, look.ink, label, look.bold))
+    }
+
+    private fun icon(image: Int, tint: Int) = ImageView(this).apply { setImageResource(image); imageTintList = ColorStateList.valueOf(tint) }
+
+    private fun View.button(id: String, run: () -> Unit) {
+        tag = id
         isFocusable = true
         isClickable = true
         background = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused), card("#3A4150", "#10B981"))
-            addState(intArrayOf(), card("#262A31", "#262A31"))
+            addState(intArrayOf(android.R.attr.state_focused), shape(look.card, look.ink, 2))
+            addState(intArrayOf(), shape(look.card, 0, 0))
         }
+        if (Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false
         setOnClickListener { run() }
-    }
-
-    private fun card(fill: String, edge: String) = GradientDrawable().apply {
-        cornerRadius = dp(6).toFloat()
-        color = ColorStateList.valueOf(Color.parseColor(fill))
-        setStroke(dp(2), Color.parseColor(edge))
-    }
-
-    private fun fill(target: LinearLayout, views: List<View>) {
-        target.removeAllViews()
-        views.chunked(COLUMNS).forEach { target.addView(row(it)) }
-    }
-
-    /** Fila de ancho fijo: los huecos se rellenan para que todas las tarjetas midan igual. */
-    private fun row(views: List<View>) = LinearLayout(this).apply {
-        (views + List(COLUMNS - views.size) { View(context) }).forEach {
-            addView(it, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
+        // El foco se nota de lejos: la tarjeta crece un poco y pasa por encima de las vecinas.
+        setOnFocusChangeListener { v, focused ->
+            val grow = if (v.width > 0) 1f + dp(5).toFloat() / maxOf(v.width, v.height) else 1f
+            v.animate().scaleX(if (focused) grow else 1f).scaleY(if (focused) grow else 1f)
+                .translationZ(if (focused) dp(6).toFloat() else 0f).setDuration(130).start()
         }
     }
 
-    private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-
-    private fun title(label: Int) = text(20f, "#FFFFFF").apply {
-        text = getString(label)
-        setPadding(dp(4), dp(16), 0, dp(6))
+    private fun shape(fill: Int, edge: Int, width: Int): Drawable = GradientDrawable().apply {
+        cornerRadius = dp(7).toFloat()
+        setColor(fill)
+        if (width > 0) setStroke(dp(width), edge)
     }
 
-    private fun text(size: Float, color: String) = TextView(this).apply {
-        textSize = size
-        setTextColor(Color.parseColor(color))
+    private fun circle(fill: Int) = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(fill) }
+
+    private fun column() = line().apply { orientation = LinearLayout.VERTICAL }
+
+    /** Sin recorte, para que la tarjeta con foco pueda crecer. */
+    private fun line() = LinearLayout(this).apply { clipChildren = false; clipToPadding = false }
+
+    private fun weighted(weight: Float) = LinearLayout.LayoutParams(0, WRAP_CONTENT, weight)
+
+    private fun heading(label: Int) = text(13f, look.ink, getString(label), look.bold).apply { setPadding(0, 0, 0, dp(6)) }
+
+    private fun text(size: Float, color: Int, value: String = "", face: android.graphics.Typeface = look.regular) = TextView(this).apply {
+        style(size, color, face)
+        text = value
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+    }
+
+    private fun TextView.style(size: Float, color: Int, face: android.graphics.Typeface) {
+        textSize = size * look.scale
+        setTextColor(color)
+        typeface = face
+        includeFontPadding = false
+        setLineSpacing(0f, 1.1f)
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
     companion object {
         private const val COLUMNS = 6
+        private const val WIDTH = 880
+        private const val FIRST = "first"
         @Volatile var visible = false
     }
 }

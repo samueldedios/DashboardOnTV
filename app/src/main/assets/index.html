@@ -1,85 +1,185 @@
 <!DOCTYPE html>
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 <html lang="es"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>DashboardOnTV</title>
 <style>
-:root{color-scheme:dark}*{box-sizing:border-box}
-body{margin:0;background:#14171c;color:#e5e7eb;font:16px system-ui,sans-serif}
-main{max-width:420px;margin:0 auto;padding:16px}
-h1{font-size:18px;margin:4px 0}p{color:#b6bcc6;margin:6px 0 14px}
-button,input{font:inherit;color:inherit;background:#262a31;border:1px solid #3a4150;border-radius:10px;min-height:52px;width:100%}
-input{padding:0 14px;margin-bottom:10px;text-align:center;letter-spacing:.2em}
-button{cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none}
-button:active{background:#3a4150}button:focus-visible{outline:2px solid #10b981}
-button:disabled{opacity:.35;cursor:default}
-select{font:inherit;color:inherit;background:#262a31;border:1px solid #3a4150;border-radius:10px;min-height:44px;padding:0 10px}header{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.fila{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px}
-.cruz button{min-height:72px;font-size:22px}.ok{background:#0f7a57;border-color:#10b981;font-weight:600}
-#lista{display:grid;grid-template-columns:1fr 1fr;gap:10px}#aviso{color:#fca5a5;min-height:24px}
+@font-face{font-family:Manrope;src:url(/manrope.ttf);font-weight:200 800}
+:root{color-scheme:dark;--bg:#151a21;--bar:#1b2028;--card:#1e242d;--key:#262b34;--line:#3b424e;--ink:#f1f3f5;--dim:#b4bbc6;--ok:#34d399;--bad:#ff8a9b;--warn:#fbbf24}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Manrope,system-ui,sans-serif}
+h1,h2,p{margin:0}h1{font-size:22px}h2{font-size:18px;margin-bottom:12px}p,small{color:var(--dim)}small{font-size:14px;display:block}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none;border:1px solid var(--line);background:var(--key);border-radius:14px;min-height:48px;padding:0 14px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px;transition:background .12s,transform .12s}
+button:active{background:#3a4250;transform:scale(.97)}button:disabled{opacity:.35;cursor:default;transform:none}
+:focus-visible{outline:2px solid var(--ok);outline-offset:2px}
+.main{background:var(--ok);border-color:var(--ok);color:#06281c}.main:active{background:#22b581}.danger{color:var(--bad)}
+input:not([type=checkbox]),select{width:100%;height:48px;border:1px solid #6b7482;border-radius:10px;background:var(--bg);padding:0 12px}
+input[type=checkbox]{width:22px;height:22px;accent-color:var(--ok);flex:none}
+label>span{display:block;font-size:14px;color:var(--dim);margin-bottom:6px}
+.code{text-align:center;letter-spacing:.3em;font-size:20px}
+svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+header{display:flex;align-items:center;gap:12px;padding:16px 20px}header>div{flex:1;min-width:0}header select{width:auto;height:44px}
+#alert{position:fixed;left:16px;right:16px;bottom:84px;margin:auto;max-width:440px;background:#4a1d28;border:1px solid var(--bad);color:#ffe3e8;border-radius:12px;padding:12px 16px;z-index:5}
+.good#alert{background:#0f3d2e;border-color:var(--ok);color:#dcfcef}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px}
+.stack{display:flex;flex-direction:column;gap:14px}
+.gate{max-width:390px;margin:8vh auto 0;padding:0 20px}
+#panel{padding-bottom:84px}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--bar);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:4}
+nav button{flex:1;flex-direction:column;gap:3px;border:0;border-radius:0;background:none;min-height:62px;font-size:13px;color:var(--dim)}nav [aria-current]{color:var(--ok)}
+#control{max-width:390px;margin:0 auto;padding:0 20px;display:flex;flex-direction:column;gap:18px}
+.g2,.g3,.g4{display:grid;gap:10px;grid-template-columns:1fr 1fr}.g3{grid-template-columns:repeat(3,1fr)}.g4{grid-template-columns:repeat(4,1fr)}
+.g3 button{padding:0 6px;font-size:15px}
+.pad{position:relative;width:272px;height:272px;border-radius:50%;background:var(--key);border:1px solid var(--line);align-self:center}
+.pad button{position:absolute;width:76px;height:76px;border:0;border-radius:50%;background:none;padding:0}.pad button:active{background:#3a4250}.pad svg{width:32px;height:32px}
+.pad .ok{left:84px;top:84px;width:102px;height:102px;background:var(--ok);color:#06281c;font-size:22px;font-weight:700}.pad .ok:active{background:#22b581}
+.rock{display:flex;align-items:center;justify-content:space-between;background:var(--key);border:1px solid var(--line);border-radius:14px;font-size:14px;font-weight:600}.rock button{border:0;background:none;width:50px;padding:0}
+#apps,#config{max-width:1040px;margin:0 auto;padding:0 20px}
+#list{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px;margin-top:14px}
+#list>div{display:flex;gap:6px}#list button:first-child{flex:1;justify-content:flex-start;text-align:left;min-width:0;overflow-wrap:anywhere}
+.pin{width:48px;padding:0;color:var(--dim)}.pin[aria-pressed=true]{color:var(--ok)}.pin[aria-pressed=true] svg{fill:currentColor}
+.cols{display:grid;gap:20px;align-items:start}
+.dev{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid #303743}.dev>div{flex:1;min-width:0;overflow-wrap:anywhere}.dev button{min-height:44px;width:44px;padding:0}
+.dev i,#state i{width:9px;height:9px;border-radius:50%;background:#8b93a1;flex:none}.dev i.ok,#state i.ok{background:var(--ok)}.dev i.bad,#state i.bad{background:#ff6b81}
+.check{display:flex;align-items:center;gap:12px;min-height:48px}.fields{display:grid;gap:14px}
+#sample{color:var(--warn);border:1px solid var(--warn);border-radius:12px;padding:12px 14px;margin-bottom:20px}
+#state{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--dim)}
+@media(min-width:760px){.cols{grid-template-columns:1fr 1fr}.fields{grid-template-columns:1fr 1fr}.wide{grid-column:1/-1}
+nav{top:0;right:auto;bottom:0;width:200px;flex-direction:column;border:0;padding:76px 12px 0}nav button{flex:none;flex-direction:row;justify-content:flex-start;gap:12px;font-size:16px;min-height:48px;border-radius:10px;padding:0 14px}nav [aria-current]{background:#2b323d;color:var(--ink)}
+.in header,.in #panel{margin-left:200px}#panel{padding-bottom:32px}#alert{bottom:24px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
 [hidden]{display:none!important}
-</style></head><body><main>
-<header><h1 id="equipo">DashboardOnTV</h1><select id="idioma" data-a="idioma"><option value="es">Español</option><option value="en">English</option><option value="pt">Português</option></select></header><div id="aviso" role="alert"></div>
-<form id="ingreso" hidden><p data-t="pin"></p>
-<input id="pin" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="PIN"><button data-t="entrar"></button></form>
+</style></head><body>
+<header><div><h1 id="device">DashboardOnTV</h1><div id="state" hidden><i></i><span></span></div></div>
+<select id="lang" data-a="language"><option value="es">Español</option><option value="en">English</option><option value="pt">Português</option></select></header>
+<div id="alert" role="alert" hidden></div>
+<form id="login" class="gate stack" hidden><p data-t="pin"></p><input id="pin" class="code" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="PIN"><button class="main" data-t="enter"></button></form>
 <div id="panel" hidden>
-<form id="vinculo" hidden><p data-t="vinculo"></p>
-<button type="button" id="pedir" data-t="pedir"></button>
-<div id="paso2" hidden><p></p><input id="codigo" maxlength="6" autocomplete="off" autocapitalize="characters" data-a="codigo"><button id="vincular" data-t="vincular"></button></div><p></p></form>
-<p id="basico" data-t="basico" hidden></p>
-<div class="fila"><button data-k="encender" data-t="encender"></button><button data-k="entradas" data-t="entradas"></button><button data-k="menu" data-t="menu"></button></div>
-<div class="fila cruz"><i></i><button data-k="arriba" data-r data-a="arriba">▲</button><i></i>
-<button data-k="izquierda" data-r data-a="izquierda">◀</button><button data-k="ok" data-l class="ok">OK</button><button data-k="derecha" data-r data-a="derecha">▶</button>
-<button data-k="atras" data-t="atras"></button><button data-k="abajo" data-r data-a="abajo">▼</button><button data-k="inicio" data-t="inicio"></button></div>
-<div class="fila"><button data-k="volmenos" data-r data-t="volmenos"></button><button data-k="mudo" data-t="mudo"></button><button data-k="volmas" data-r data-t="volmas"></button>
-<button data-k="retroceder" data-a="retroceder">⏪</button><button data-k="pausa" data-a="pausa">⏯</button><button data-k="avanzar" data-a="avanzar">⏩</button>
-<button data-k="canalmenos" data-t="canalmenos"></button><i></i><button data-k="canalmas" data-t="canalmas"></button></div>
-<h1 data-t="lista"></h1><div id="lista"></div></div>
-</main><script>
-const $=id=>document.getElementById(id);
+<section id="control">
+<form id="pairing" class="card stack" hidden><p data-t="pairing"></p><button type="button" id="ask" data-t="ask"></button>
+<div id="step2" class="stack" hidden><input id="code" class="code" maxlength="6" autocomplete="off" autocapitalize="characters" data-a="code"><button id="pair" class="main" data-t="pair"></button></div></form>
+<p id="basic" class="card" data-t="basic" hidden></p>
+<div class="g4"><button data-k="encender" data-a="encender" class="danger" data-i="power"></button><button data-k="entradas" data-a="entradas" data-i="hdmi"></button><button data-k="menu" data-a="menu" data-i="menu"></button><button data-k="mudo" data-a="mudo" data-i="mute"></button></div>
+<div class="pad"><button data-k="arriba" data-r data-a="arriba" data-i="up" style="top:6px;left:97px"></button><button data-k="abajo" data-r data-a="abajo" data-i="down" style="bottom:6px;left:97px"></button><button data-k="izquierda" data-r data-a="izquierda" data-i="left" style="left:6px;top:97px"></button><button data-k="derecha" data-r data-a="derecha" data-i="right" style="right:6px;top:97px"></button><button data-k="ok" data-l class="ok">OK</button></div>
+<div class="g2"><button data-k="atras" data-i="back" data-t="atras"></button><button data-k="inicio" data-i="home" data-t="inicio"></button></div>
+<div class="g2"><div class="rock"><button data-k="volmenos" data-r data-a="volmenos" data-i="minus"></button><span data-t="volume"></span><button data-k="volmas" data-r data-a="volmas" data-i="plus"></button></div>
+<div class="rock"><button data-k="canalmenos" data-a="canalmenos" data-i="down"></button><span data-t="channel"></span><button data-k="canalmas" data-a="canalmas" data-i="up"></button></div></div>
+<div class="g3"><button data-k="retroceder" data-a="retroceder" data-i="rew"></button><button data-k="pausa" data-a="pausa" data-i="play"></button><button data-k="avanzar" data-a="avanzar" data-i="ff"></button></div>
+</section>
+<section id="apps" hidden><h1 data-t="list"></h1><p data-t="pinHelp"></p><div id="list"></div></section>
+<section id="config" hidden>
+<div id="sample" data-t="sample" hidden></div>
+<div class="cols"><div class="stack">
+<div class="card"><h2 data-t="devices"></h2><div id="devices"></div><p id="none" data-t="none"></p><button id="add" data-i="plus" data-t="add" style="margin-top:16px"></button></div>
+<form id="edit" class="card" hidden><h2 id="editTitle"></h2><div class="fields">
+<label><span data-t="type"></span><select name="type"><option value="mikrotik">MikroTik</option><option value="adguard">AdGuard Home</option><option value="qbittorrent">qBittorrent</option><option value="ping">Ping</option><option value="port" data-t="port"></option></select></label>
+<label><span data-t="name"></span><input name="name" maxlength="40" autocomplete="off"></label>
+<label class="wide"><span data-t="address"></span><input name="address" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+<label class="cred"><span data-t="user"></span><input name="user" autocomplete="off" autocapitalize="none"></label>
+<label class="cred"><span data-t="pass"></span><input name="pass" type="password" autocomplete="new-password"></label>
+<label><span data-t="every"></span><select name="every"><option>10</option><option selected>30</option><option>60</option><option>300</option></select></label>
+<label><span data-t="group"></span><select name="group"><option value="network" data-t="network"></option><option value="devices" data-t="services"></option></select></label>
+<label class="check wide" id="reset"><input type="checkbox" name="resetCert" value="true"><span data-t="resetCert" style="margin:0"></span></label>
+<p id="hint" class="wide"></p><p id="result" class="wide" role="status"></p></div>
+<div class="g3" style="margin-top:16px"><button type="button" id="cancel" data-t="cancel"></button><button type="button" id="test" data-t="test"></button><button class="main" data-t="save"></button></div></form>
+</div><div class="stack">
+<form id="look" class="card"><h2 data-t="look"></h2><div class="fields">
+<label><span data-t="font"></span><select name="font"><option value="manrope">Manrope</option><option value="sans">Roboto</option><option value="condensed">Roboto Condensed</option><option value="serif">Serif</option><option value="mono">Mono</option></select></label>
+<label><span data-t="size"></span><select name="size"><option value="small" data-t="small"></option><option value="medium" data-t="medium"></option><option value="large" data-t="large"></option></select></label>
+<label><span data-t="background"></span><select name="background"><option value="mountains" data-t="mountains"></option><option value="plain" data-t="plain"></option></select></label>
+<label><span data-t="theme"></span><select name="theme"><option value="dark" data-t="dark"></option><option value="light" data-t="light"></option></select></label></div></form>
+<form id="sections" class="card"><h2 data-t="sections"></h2>
+<label class="check"><input type="checkbox" value="inputs"><b data-t="entradas"></b></label><label class="check"><input type="checkbox" value="apps"><b>Apps</b></label>
+<label class="check"><input type="checkbox" value="network"><b data-t="network"></b></label><label class="check"><input type="checkbox" value="devices"><b data-t="services"></b></label>
+<label class="check"><input type="checkbox" id="demo"><b data-t="demo"></b></label></form>
+</div></div></section>
+<nav><button data-p="control" data-i="pad" data-t="control"></button><button data-p="apps" data-i="grid" data-t="appsTab"></button><button data-p="config" data-i="gear" data-t="config"></button></nav></div>
+<script>
+const I={power:'M12 3v9M6.500 7a8 8 0 1 0 11 0',hdmi:'M4 8h16v5l-3 3H7l-3-3zM8 11h8',menu:'M4 7h16M4 12h16M4 17h16',mute:'M4 9v6h4l5 4V5L8 9zM17 9l4 6M21 9l-4 6',up:'M6 15l6-6 6 6',down:'M6 9l6 6 6-6',left:'M15 6l-6 6 6 6',right:'M9 6l6 6-6 6',back:'M9 7l-5 5 5 5M4 12h11a5 5 0 0 1 0 10',home:'M4 11l8-7 8 7v9H4z',minus:'M5 12h14',plus:'M12 5v14M5 12h14',rew:'M11 6l-7 6 7 6zM20 6l-7 6 7 6z',ff:'M13 6l7 6-7 6zM4 6l7 6-7 6z',play:'M5 5l8 7-8 7zM17 5v14M21 5v14',grid:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',gear:'M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2 2M16.400 16.400l2 2M18.400 5.600l-2 2M7.600 16.400l-2 2',pad:'M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM12 7v4M10 9h4M10 16h4',star:'M12 4l2.500 5 5.500.8-4 3.900.9 5.500-4.900-2.600-4.900 2.600.9-5.500-4-3.900 5.500-.8z',edit:'M5 19h3L19 8l-3-3L5 16z',trash:'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13'};
 const T={
-es:{pin:'Escribe el PIN que aparece en la pantalla de inicio de la TV.',entrar:'Entrar',vinculo:'Vincula el control una sola vez. La TV mostrará un código de seis caracteres.',pedir:'Mostrar código en la TV',codigo:'Código de la TV',vincular:'Vincular',basico:'Este equipo no ofrece el servicio de control remoto de Google. Solo funcionan las teclas activas.',lista:'Entradas y apps',idioma:'Idioma',
-encender:'Encender',entradas:'Entradas',menu:'Menú',arriba:'Arriba',abajo:'Abajo',izquierda:'Izquierda',derecha:'Derecha',atras:'Atrás',inicio:'Inicio',volmas:'Vol +',volmenos:'Vol −',mudo:'Silencio',retroceder:'Retroceder',pausa:'Reproducir o pausar',avanzar:'Avanzar',canalmas:'Canal +',canalmenos:'Canal −',
-e:{offline:'No hay conexión con la TV.',need_pin:'Ingresa el PIN.',wrong_pin:'PIN incorrecto.',locked:'Demasiados intentos. Espera un minuto.',no_service:'Este equipo no ofrece el servicio de control remoto de Google.',not_paired:'Falta vincular el control remoto.',wrong_code:'El código no coincide con el de la TV.',need_code:'Primero pide un código nuevo.',tv_rejected:'La TV rechazó el vínculo. Pide un código nuevo.',tv_timeout:'La TV no respondió a tiempo.',app_missing:'Esa app ya no está instalada.',need_home_key:'Para abrir apps desde aquí, activa el botón Inicio en la TV.',unknown:'No se pudo completar la acción.'}},
-en:{pin:'Enter the PIN shown on the TV home screen.',entrar:'Enter',vinculo:'Pair the remote once. The TV will show a six-character code.',pedir:'Show code on the TV',codigo:'Code from the TV',vincular:'Pair',basico:'This device does not have Google’s remote control service. Only the active keys work.',lista:'Inputs and apps',idioma:'Language',
-encender:'Power',entradas:'Inputs',menu:'Menu',arriba:'Up',abajo:'Down',izquierda:'Left',derecha:'Right',atras:'Back',inicio:'Home',volmas:'Vol +',volmenos:'Vol −',mudo:'Mute',retroceder:'Rewind',pausa:'Play or pause',avanzar:'Fast forward',canalmas:'Channel +',canalmenos:'Channel −',
-e:{offline:'Cannot reach the TV.',need_pin:'Enter the PIN.',wrong_pin:'Wrong PIN.',locked:'Too many attempts. Wait one minute.',no_service:'This device does not have Google’s remote control service.',not_paired:'The remote is not paired yet.',wrong_code:'The code does not match the one on the TV.',need_code:'Request a new code first.',tv_rejected:'The TV rejected the pairing. Request a new code.',tv_timeout:'The TV did not respond in time.',app_missing:'That app is no longer installed.',need_home_key:'To open apps from here, enable the Home button on the TV.',unknown:'The action could not be completed.'}},
-pt:{pin:'Digite o PIN que aparece na tela inicial da TV.',entrar:'Entrar',vinculo:'Vincule o controle uma única vez. A TV mostrará um código de seis caracteres.',pedir:'Mostrar código na TV',codigo:'Código da TV',vincular:'Vincular',basico:'Este aparelho não tem o serviço de controle remoto do Google. Só funcionam as teclas ativas.',lista:'Entradas e apps',idioma:'Idioma',
-encender:'Ligar',entradas:'Entradas',menu:'Menu',arriba:'Para cima',abajo:'Para baixo',izquierda:'Esquerda',derecha:'Direita',atras:'Voltar',inicio:'Início',volmas:'Vol +',volmenos:'Vol −',mudo:'Mudo',retroceder:'Retroceder',pausa:'Reproduzir ou pausar',avanzar:'Avançar',canalmas:'Canal +',canalmenos:'Canal −',
-e:{offline:'Sem conexão com a TV.',need_pin:'Digite o PIN.',wrong_pin:'PIN incorreto.',locked:'Muitas tentativas. Aguarde um minuto.',no_service:'Este aparelho não tem o serviço de controle remoto do Google.',not_paired:'O controle ainda não foi vinculado.',wrong_code:'O código não coincide com o da TV.',need_code:'Peça um novo código primeiro.',tv_rejected:'A TV recusou o vínculo. Peça um novo código.',tv_timeout:'A TV não respondeu a tempo.',app_missing:'Esse app não está mais instalado.',need_home_key:'Para abrir apps daqui, ative o botão Início na TV.',unknown:'Não foi possível concluir a ação.'}}};
-let idioma=[localStorage.idioma,...(navigator.languages||[]).map(l=>l.slice(0,2))].find(l=>T[l])||'en';
-function traducir(){document.documentElement.lang=$('idioma').value=idioma;
-  document.querySelectorAll('[data-t]').forEach(x=>x.textContent=T[idioma][x.dataset.t]);
-  document.querySelectorAll('[data-a]').forEach(x=>x.setAttribute('aria-label',T[idioma][x.dataset.a]))}
-$('idioma').onchange=()=>{localStorage.idioma=idioma=$('idioma').value;$('aviso').textContent='';traducir()};traducir();
-let token=localStorage.token||'';
-async function api(ruta,datos){
-  let r;try{r=await fetch('/api/'+ruta,{method:datos?'POST':'GET',headers:{'X-Token':token},body:datos?new URLSearchParams(datos):undefined})}
-  catch(e){throw Error('offline')}
-  const j=await r.json();if(r.status==401){$('panel').hidden=true;$('ingreso').hidden=false}
+es:{pin:'Escribe el PIN que aparece en la pantalla de inicio de la TV.',enter:'Entrar',pairing:'Vincula el control una sola vez. La TV mostrará un código de seis caracteres.',ask:'Mostrar código en la TV',code:'Código de la TV',pair:'Vincular',basic:'Este equipo no ofrece el servicio de control remoto de Google. Solo funcionan las teclas activas.',language:'Idioma',list:'Entradas y apps',pinHelp:'Toca una para abrirla en la TV. La estrella fija la app en la pantalla de inicio.',pinApp:'Fijar en inicio',control:'Control',appsTab:'Apps',config:'Configurar',volume:'Volumen',channel:'Canal',connected:'Conectada',limited:'Control limitado',unpaired:'Falta vincular',
+encender:'Encender o apagar',entradas:'Entradas',menu:'Menú',arriba:'Arriba',abajo:'Abajo',izquierda:'Izquierda',derecha:'Derecha',atras:'Atrás',inicio:'Inicio',volmas:'Subir volumen',volmenos:'Bajar volumen',mudo:'Silencio',retroceder:'Retroceder',pausa:'Reproducir o pausar',avanzar:'Avanzar',canalmas:'Canal siguiente',canalmenos:'Canal anterior',
+sample:'La TV muestra datos de ejemplo. Se apagan al agregar tu primer equipo.',devices:'Equipos',none:'Todavía no agregaste ningún equipo.',add:'Agregar equipo',editing:'Editar equipo',type:'Tipo',port:'Puerto (NAS, NVR, cámara…)',name:'Nombre',address:'Dirección',user:'Usuario',pass:'Contraseña',keep:'Guardada; escribe para cambiarla',every:'Actualizar cada (segundos)',group:'Sección',network:'Red local',services:'Equipos y servicios',resetCert:'Aceptar un certificado nuevo',cancel:'Cancelar',test:'Probar',save:'Guardar',saved:'Guardado.',moveUp:'Subir',moveDown:'Bajar',remove:'Eliminar',sure:'¿Eliminar?',testing:'Probando…',
+h_mikrotik:'Ejemplo: https://192.168.88.1. Usa un usuario de solo lectura con permiso para la API REST.',h_adguard:'Ejemplo: http://192.168.88.2:3000',h_qbittorrent:'Ejemplo: http://192.168.88.3:8080',h_ping:'Ejemplo: 1.1.1.1',h_port:'Ejemplo: 192.168.88.4:554',
+look:'Apariencia',font:'Tipografía',size:'Tamaño del texto',small:'Pequeño',medium:'Mediano',large:'Grande',background:'Fondo',mountains:'Montañas',plain:'Color liso',theme:'Tema',dark:'Oscuro',light:'Claro',sections:'Mostrar en la TV',demo:'Datos de ejemplo',
+s:{ok:'En línea',down:'Sin respuesta',waiting:'Consultando…',error:'Error',bad_login:'Usuario o contraseña incorrectos',cert_changed:'Cambió su certificado',bad_answer:'Respuesta inesperada'},
+e:{offline:'No hay conexión con la TV.',need_pin:'Ingresa el PIN.',wrong_pin:'PIN incorrecto.',locked:'Demasiados intentos. Espera un minuto.',no_service:'Este equipo no ofrece el servicio de control remoto de Google.',not_paired:'Falta vincular el control remoto.',wrong_code:'El código no coincide con el de la TV.',need_code:'Primero pide un código nuevo.',tv_rejected:'La TV rechazó el vínculo. Pide un código nuevo.',tv_timeout:'La TV no respondió a tiempo.',app_missing:'Esa app ya no está instalada.',need_home_key:'Para abrir apps desde aquí, activa el botón Inicio en la TV.',bad_address:'Revisa la dirección.',need_name:'Escribe un nombre.',too_many:'Llegaste al máximo de 24 equipos.',unknown:'No se pudo completar la acción.'}},
+en:{pin:'Enter the PIN shown on the TV home screen.',enter:'Enter',pairing:'Pair the remote once. The TV will show a six-character code.',ask:'Show code on the TV',code:'Code from the TV',pair:'Pair',basic:'This device does not have Google’s remote control service. Only the active keys work.',language:'Language',list:'Inputs and apps',pinHelp:'Tap one to open it on the TV. The star pins the app to the home screen.',pinApp:'Pin to home',control:'Remote',appsTab:'Apps',config:'Settings',volume:'Volume',channel:'Channel',connected:'Connected',limited:'Limited control',unpaired:'Not paired',
+encender:'Power',entradas:'Inputs',menu:'Menu',arriba:'Up',abajo:'Down',izquierda:'Left',derecha:'Right',atras:'Back',inicio:'Home',volmas:'Volume up',volmenos:'Volume down',mudo:'Mute',retroceder:'Rewind',pausa:'Play or pause',avanzar:'Fast forward',canalmas:'Next channel',canalmenos:'Previous channel',
+sample:'The TV is showing sample data. It turns off when you add your first device.',devices:'Devices',none:'You have not added any devices yet.',add:'Add device',editing:'Edit device',type:'Type',port:'Port (NAS, NVR, camera…)',name:'Name',address:'Address',user:'User',pass:'Password',keep:'Saved; type to change it',every:'Refresh every (seconds)',group:'Section',network:'Local network',services:'Devices and services',resetCert:'Accept a new certificate',cancel:'Cancel',test:'Test',save:'Save',saved:'Saved.',moveUp:'Move up',moveDown:'Move down',remove:'Delete',sure:'Delete?',testing:'Testing…',
+h_mikrotik:'Example: https://192.168.88.1. Use a read-only user allowed to use the REST API.',h_adguard:'Example: http://192.168.88.2:3000',h_qbittorrent:'Example: http://192.168.88.3:8080',h_ping:'Example: 1.1.1.1',h_port:'Example: 192.168.88.4:554',
+look:'Appearance',font:'Font',size:'Text size',small:'Small',medium:'Medium',large:'Large',background:'Background',mountains:'Mountains',plain:'Plain color',theme:'Theme',dark:'Dark',light:'Light',sections:'Show on the TV',demo:'Sample data',
+s:{ok:'Online',down:'No response',waiting:'Checking…',error:'Error',bad_login:'Wrong user or password',cert_changed:'Certificate changed',bad_answer:'Unexpected answer'},
+e:{offline:'Cannot reach the TV.',need_pin:'Enter the PIN.',wrong_pin:'Wrong PIN.',locked:'Too many attempts. Wait one minute.',no_service:'This device does not have Google’s remote control service.',not_paired:'The remote is not paired yet.',wrong_code:'The code does not match the one on the TV.',need_code:'Request a new code first.',tv_rejected:'The TV rejected the pairing. Request a new code.',tv_timeout:'The TV did not respond in time.',app_missing:'That app is no longer installed.',need_home_key:'To open apps from here, enable the Home button on the TV.',bad_address:'Check the address.',need_name:'Enter a name.',too_many:'You reached the limit of 24 devices.',unknown:'The action could not be completed.'}},
+pt:{pin:'Digite o PIN que aparece na tela inicial da TV.',enter:'Entrar',pairing:'Vincule o controle uma única vez. A TV mostrará um código de seis caracteres.',ask:'Mostrar código na TV',code:'Código da TV',pair:'Vincular',basic:'Este aparelho não tem o serviço de controle remoto do Google. Só funcionam as teclas ativas.',language:'Idioma',list:'Entradas e apps',pinHelp:'Toque em uma para abri-la na TV. A estrela fixa o app na tela inicial.',pinApp:'Fixar no início',control:'Controle',appsTab:'Apps',config:'Configurar',volume:'Volume',channel:'Canal',connected:'Conectada',limited:'Controle limitado',unpaired:'Falta vincular',
+encender:'Ligar ou desligar',entradas:'Entradas',menu:'Menu',arriba:'Para cima',abajo:'Para baixo',izquierda:'Esquerda',derecha:'Direita',atras:'Voltar',inicio:'Início',volmas:'Aumentar volume',volmenos:'Diminuir volume',mudo:'Mudo',retroceder:'Retroceder',pausa:'Reproduzir ou pausar',avanzar:'Avançar',canalmas:'Próximo canal',canalmenos:'Canal anterior',
+sample:'A TV mostra dados de exemplo. Eles são desligados quando você adiciona o primeiro aparelho.',devices:'Aparelhos',none:'Você ainda não adicionou nenhum aparelho.',add:'Adicionar aparelho',editing:'Editar aparelho',type:'Tipo',port:'Porta (NAS, NVR, câmera…)',name:'Nome',address:'Endereço',user:'Usuário',pass:'Senha',keep:'Salva; digite para mudar',every:'Atualizar a cada (segundos)',group:'Seção',network:'Rede local',services:'Aparelhos e serviços',resetCert:'Aceitar um novo certificado',cancel:'Cancelar',test:'Testar',save:'Salvar',saved:'Salvo.',moveUp:'Subir',moveDown:'Descer',remove:'Excluir',sure:'Excluir?',testing:'Testando…',
+h_mikrotik:'Exemplo: https://192.168.88.1. Use um usuário somente leitura com permissão para a API REST.',h_adguard:'Exemplo: http://192.168.88.2:3000',h_qbittorrent:'Exemplo: http://192.168.88.3:8080',h_ping:'Exemplo: 1.1.1.1',h_port:'Exemplo: 192.168.88.4:554',
+look:'Aparência',font:'Tipografia',size:'Tamanho do texto',small:'Pequeno',medium:'Médio',large:'Grande',background:'Fundo',mountains:'Montanhas',plain:'Cor lisa',theme:'Tema',dark:'Escuro',light:'Claro',sections:'Mostrar na TV',demo:'Dados de exemplo',
+s:{ok:'Online',down:'Sem resposta',waiting:'Consultando…',error:'Erro',bad_login:'Usuário ou senha incorretos',cert_changed:'O certificado mudou',bad_answer:'Resposta inesperada'},
+e:{offline:'Sem conexão com a TV.',need_pin:'Digite o PIN.',wrong_pin:'PIN incorreto.',locked:'Muitas tentativas. Aguarde um minuto.',no_service:'Este aparelho não tem o serviço de controle remoto do Google.',not_paired:'O controle ainda não foi vinculado.',wrong_code:'O código não coincide com o da TV.',need_code:'Peça um novo código primeiro.',tv_rejected:'A TV recusou o vínculo. Peça um novo código.',tv_timeout:'A TV não respondeu a tempo.',app_missing:'Esse app não está mais instalado.',need_home_key:'Para abrir apps daqui, ative o botão Início na TV.',bad_address:'Revise o endereço.',need_name:'Digite um nome.',too_many:'Você chegou ao máximo de 24 aparelhos.',unknown:'Não foi possível concluir a ação.'}}};
+const $=id=>document.getElementById(id),all=(q,f)=>document.querySelectorAll(q).forEach(f);
+const svg=n=>{const s=document.createElementNS('http://www.w3.org/2000/svg','svg'),p=document.createElementNS(s.namespaceURI,'path');s.setAttribute('viewBox','0 0 24 24');s.setAttribute('aria-hidden','true');p.setAttribute('d',I[n]);s.append(p);return s};
+let lang=[localStorage.lang,...(navigator.languages||[]).map(l=>l.slice(0,2))].find(l=>T[l])||'en',token=localStorage.token||'',status=null,config=null,items=[],editing=null,timer;
+const t=k=>T[lang][k];
+async function api(path,data){
+  let r;try{r=await fetch('/api/'+path,{method:data?'POST':'GET',headers:{'X-Token':token},body:data?new URLSearchParams(data):undefined})}catch(e){throw Error('offline')}
+  const j=await r.json();if(r.status==401){$('panel').hidden=true;$('login').hidden=false;document.body.className=''}
   if(!r.ok)throw Error(j.error);return j}
-const avisar=e=>{$('aviso').textContent=e?(T[idioma].e[e.message]||T[idioma].e.unknown):''};
-const intentar=f=>async e=>{e&&e.preventDefault&&e.preventDefault();avisar();try{await f()}catch(x){avisar(x)}};
-async function cargar(){
-  const s=await api('status');$('ingreso').hidden=true;$('panel').hidden=false;$('equipo').textContent=s.equipo;
-  $('vinculo').hidden=s.control!='vincular';$('basico').hidden=s.control!='no';
-  document.querySelectorAll('[data-k]').forEach(b=>b.disabled=!s.teclas.includes(b.dataset.k));
-  $('lista').replaceChildren(...(await api('apps')).map(a=>{const b=document.createElement('button');b.textContent=a.nombre;b.onclick=intentar(()=>api('launch',{id:a.id}));return b}))}
-$('ingreso').onsubmit=intentar(async()=>{token=(await api('login',{pin:$('pin').value})).token;localStorage.token=token;await cargar()});
-$('pedir').onclick=intentar(async()=>{await api('pair',{a:1});$('paso2').hidden=false;$('codigo').value='';$('codigo').focus()});
-$('vinculo').onsubmit=intentar(async()=>{await api('pair/finish',{code:$('codigo').value});$('paso2').hidden=true;await cargar()});
+function say(text,good){clearTimeout(timer);$('alert').hidden=!text;$('alert').textContent=text||'';$('alert').className=good?'good':'';if(text)timer=setTimeout(()=>say(),good?2000:6000)}
+const fail=e=>say(t('e')[e.message]||t('e').unknown);
+const run=f=>async e=>{e?.preventDefault?.();say();try{await f(e)}catch(x){fail(x)}};
+function translate(){document.documentElement.lang=$('lang').value=lang;
+  all('[data-t]',x=>{x.textContent=t(x.dataset.t);if(x.dataset.i)x.prepend(svg(x.dataset.i))});
+  all('[data-a]',x=>x.setAttribute('aria-label',t(x.dataset.a)));draw()}
+all('[data-i]:not([data-t])',x=>x.append(svg(x.dataset.i)));
+const button=(icon,label,f,cls='')=>{const b=document.createElement('button');b.type='button';b.append(svg(icon));b.setAttribute('aria-label',label);b.title=label;b.className=cls;b.onclick=run(f);return b};
+function draw(){
+  if(status){$('state').hidden=false;const s=status.control;$('state').children[0].className=s=='listo'?'ok':'';$('state').children[1].textContent=t(s=='listo'?'connected':s=='vincular'?'unpaired':'limited');
+    $('device').textContent=status.equipo;$('pairing').hidden=s!='vincular';$('basic').hidden=s!='no';all('[data-k]',b=>b.disabled=!status.teclas.includes(b.dataset.k))}
+  if(!config)return;
+  $('list').replaceChildren(...items.map(a=>{const d=document.createElement('div'),b=document.createElement('button');b.append(svg(a.tipo=='app'?'grid':'hdmi'),a.nombre);b.onclick=run(()=>api('launch',{id:a.id}));d.append(b);
+    if(a.tipo=='app'){const on=config.settings.pinned.includes(a.id),p=button('star',t('pinApp'),async()=>{await api('pin',{id:a.id,on:!on});await load()},'pin');p.setAttribute('aria-pressed',on);d.append(p)}return d}));
+  $('sample').hidden=!config.settings.demo;$('none').hidden=config.devices.length>0;
+  $('devices').replaceChildren(...config.devices.map((d,i)=>{const r=document.createElement('div'),n=document.createElement('div'),b=document.createElement('b'),s=document.createElement('small'),dot=document.createElement('i');
+    dot.className=d.state=='ok'?'ok':d.state=='waiting'?'':'bad';b.textContent=d.name;s.textContent=d.address+' · '+(t('s')[d.state]||t('s').error);n.append(b,s);r.className='dev';
+    const up=button('up',t('moveUp'),async()=>{await api('device/move',{id:d.id,up:true});await load()}),down=button('down',t('moveDown'),async()=>{await api('device/move',{id:d.id,up:false});await load()});
+    up.disabled=!i;down.disabled=i==config.devices.length-1;r.append(dot,n,up,down,button('edit',t('editing'),()=>form(d)));return r}));
+  for(const k of['font','size','background','theme'])$('look').elements[k].value=config.settings[k];
+  all('#sections input[value]:not(#demo)',c=>c.checked=!config.settings.hidden.includes(c.value));$('demo').checked=config.settings.demo;hint()}
+async function load(){[config,items]=await Promise.all([api('config'),api('apps')]);draw()}
+async function enter(){status=await api('status');$('login').hidden=true;$('panel').hidden=false;document.body.className='in';await load()}
+function show(p){all('nav button',b=>b.dataset.p==p?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));for(const s of['control','apps','config'])$(s).hidden=s!=p;localStorage.page=p;if(p!='control'&&config)load().catch(fail)}
+all('nav button',b=>b.onclick=()=>show(b.dataset.p));
+$('lang').onchange=()=>{localStorage.lang=lang=$('lang').value;say();translate()};
+$('login').onsubmit=run(async()=>{token=(await api('login',{pin:$('pin').value})).token;localStorage.token=token;await enter()});
+$('ask').onclick=run(async()=>{await api('pair',{a:1});$('step2').hidden=false;$('code').value='';$('code').focus()});
+$('pairing').onsubmit=run(async()=>{await api('pair/finish',{code:$('code').value});$('step2').hidden=true;await enter()});
+// Equipos
+const E=$('edit').elements;
+function hint(){const k=E.type.value;$('hint').textContent=t('h_'+k);all('.cred',x=>x.hidden=k=='ping'||k=='port');$('reset').hidden=!editing||k=='ping'||k=='port';E.pass.placeholder=editing?.hasPass?t('keep'):'';$('editTitle').textContent=t(editing?'editing':'add')}
+function form(d){editing=d||null;$('edit').reset();if(d){for(const k of['type','name','address','user','group'])E[k].value=d[k];if(![...E.every.options].some(o=>o.value==d.every))E.every.add(new Option(d.every));E.every.value=d.every}
+  $('result').textContent='';$('edit').hidden=false;$('del')?.remove();if(d){const b=button('trash',t('remove'),async()=>{if(!b.dataset.sure){b.dataset.sure=1;b.append(t('sure'));return}await api('device/delete',{id:d.id});$('edit').hidden=true;await load()},'danger');b.id='del';b.style.marginTop='10px';$('edit').append(b)}
+  hint();$('edit').scrollIntoView({block:'nearest'});E.name.focus()}
+const values=()=>({...Object.fromEntries(new FormData($('edit'))),...(editing?{id:editing.id}:{})});
+E.type.onchange=()=>{E.group.value=['mikrotik','adguard','ping'].includes(E.type.value)?'network':'devices';hint()};
+$('add').onclick=()=>form();$('cancel').onclick=()=>$('edit').hidden=true;
+$('test').onclick=run(async()=>{$('result').textContent=t('testing');try{const r=await api('device/test',values());$('result').textContent=t('s')[r.error||r.state]||t('s').error}catch(x){$('result').textContent='';throw x}});
+$('edit').onsubmit=run(async()=>{await api('device',values());$('edit').hidden=true;await load();say(t('saved'),true);setTimeout(()=>load().catch(fail),2500)});
+$('look').onchange=run(async e=>{await api('settings',{[e.target.name]:e.target.value});await load()});
+$('sections').onchange=run(async e=>{await api('settings',e.target.id=='demo'?{demo:e.target.checked}:{hidden:[...document.querySelectorAll('#sections input[value]:not(#demo)')].filter(c=>!c.checked).map(c=>c.value).join()});await load()});
 // Las teclas salen en orden, una por vez.
-let cola=Promise.resolve();
-const tecla=(k,phase='')=>cola=cola.then(()=>api('key',{key:k,phase})).then(()=>avisar(),avisar);
-document.querySelectorAll('[data-k]').forEach(b=>{
-  const k=b.dataset.k;let t,largo=false,abajo=false;
+let queue=Promise.resolve();
+const key=(k,phase='')=>queue=queue.then(()=>api('key',{key:k,phase})).catch(fail);
+all('[data-k]',b=>{
+  const k=b.dataset.k;let w,long=false,down=false;
   b.oncontextmenu=e=>e.preventDefault();
-  b.onpointerdown=e=>{if(b.disabled||e.button)return;abajo=true;largo=false;b.setPointerCapture(e.pointerId);
-    if('r'in b.dataset){tecla(k);t=setTimeout(function rep(){tecla(k).then(()=>{if(abajo)t=setTimeout(rep,120)})},450)}
-    else if('l'in b.dataset)t=setTimeout(()=>{largo=true;tecla(k,'inicio')},500)};
-  const soltar=ok=>()=>{if(!abajo)return;abajo=false;clearTimeout(t);
-    if(largo)tecla(k,'fin');else if(ok&&!('r'in b.dataset))tecla(k)};
-  b.onpointerup=soltar(true);b.onpointercancel=soltar(false);
-  b.onclick=e=>{if(e.detail===0)tecla(k)}});
-if(token)intentar(cargar)();else $('ingreso').hidden=false;
+  b.onpointerdown=e=>{if(b.disabled||e.button)return;down=true;long=false;b.setPointerCapture(e.pointerId);navigator.vibrate?.(12);
+    if('r'in b.dataset){key(k);w=setTimeout(function again(){key(k).then(()=>{if(down)w=setTimeout(again,120)})},450)}
+    else if('l'in b.dataset)w=setTimeout(()=>{long=true;key(k,'inicio')},500)};
+  const up=ok=>()=>{if(!down)return;down=false;clearTimeout(w);if(long)key(k,'fin');else if(ok&&!('r'in b.dataset))key(k)};
+  b.onpointerup=up(true);b.onpointercancel=up(false);b.onclick=e=>{if(e.detail===0)key(k)}});
+translate();show(['control','apps','config'].includes(localStorage.page)?localStorage.page:'control');
+if(token)run(enter)();else $('login').hidden=false;
 </script></body></html>

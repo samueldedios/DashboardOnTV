@@ -13,16 +13,12 @@ import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 
-/** Lo que la web puede pedirle al equipo. Las funciones devuelven JSON. */
+/** Lo que la web puede pedirle al equipo. */
 interface Backend {
     val pin: String
-    fun page(): ByteArray
-    fun status(): String
-    fun apps(): String
-    fun launch(id: String)
-    fun key(name: String, phase: String)
-    fun startPairing()
-    fun finishPairing(code: String)
+    fun file(name: String): ByteArray
+    /** Responde en JSON a rutas como "GET status"; null si la ruta no existe. */
+    fun handle(route: String, form: Map<String, String>): String?
 }
 
 /** Servidor HTTP pequeño para la red local. Todo, salvo la página y el ingreso, exige un token. */
@@ -70,20 +66,15 @@ class WebServer(private val backend: Backend, tokens: Set<String>, private val s
     }
 
     private fun route(r: Request): Triple<Int, String, ByteArray> {
-        if (r.method == "GET" && r.path == "/") return Triple(200, "text/html", backend.page())
+        // Un nombre de dominio que apunte a la TV sería otra web intentando usarla (DNS rebinding).
+        if (!LOCAL_HOST.matches(r.headers["host"].orEmpty())) return error(403, "not_found")
+        if (r.method == "GET" && r.path == "/") return Triple(200, "text/html", backend.file("index.html"))
+        if (r.method == "GET" && r.path == "/manrope.ttf") return Triple(200, "font/ttf", backend.file("manrope.ttf"))
         if (r.method == "POST" && r.path == "/api/login") return login(r.form["pin"].orEmpty())
         if (!r.path.startsWith("/api/")) return error(404, "not_found")
         val token = r.headers["x-token"]
         if (token == null || synchronized(tokens) { token !in tokens }) return error(401, "need_pin")
-        return when ("${r.method} ${r.path}") {
-            "GET /api/status" -> json(backend.status())
-            "GET /api/apps" -> json(backend.apps())
-            "POST /api/launch" -> done { backend.launch(r.form["id"].orEmpty()) }
-            "POST /api/key" -> done { backend.key(r.form["key"].orEmpty(), r.form["phase"].orEmpty()) }
-            "POST /api/pair" -> done { backend.startPairing() }
-            "POST /api/pair/finish" -> done { backend.finishPairing(r.form["code"].orEmpty().trim()) }
-            else -> error(404, "not_found")
-        }
+        return backend.handle("${r.method} ${r.path.removePrefix("/api/")}", r.form)?.let(::json) ?: error(404, "not_found")
     }
 
     @Synchronized private fun login(pin: String): Triple<Int, String, ByteArray> {
@@ -104,7 +95,6 @@ class WebServer(private val backend: Backend, tokens: Set<String>, private val s
         return json("""{"token":"$token"}""")
     }
 
-    private fun done(action: () -> Unit): Triple<Int, String, ByteArray> { action(); return json("""{"ok":true}""") }
     private fun json(body: String) = Triple(200, "application/json", body.toByteArray())
     private fun error(code: Int, reason: String) = Triple(code, "application/json", """{"error":${quote(reason)}}""".toByteArray())
 
@@ -119,7 +109,7 @@ class WebServer(private val backend: Backend, tokens: Set<String>, private val s
             headers[line.substringBefore(':').trim().lowercase()] = line.substringAfter(':', "").trim()
         }
         val size = headers["content-length"]?.toIntOrNull() ?: 0
-        if (size !in 0..4096) return null
+        if (size !in 0..16384) return null
         val body = ByteArray(size)
         var read = 0
         while (read < size) { val n = input.read(body, read, size - read); if (n < 0) return null; read += n }
@@ -142,6 +132,8 @@ class WebServer(private val backend: Backend, tokens: Set<String>, private val s
     }
 
     companion object {
+        private val LOCAL_HOST = Regex("""(localhost|\d{1,3}(\.\d{1,3}){3})(:\d+)?""")
+
         fun quote(text: String) = buildString {
             append('"')
             for (c in text) when {

@@ -45,9 +45,22 @@ class ControlService : Service(), Backend {
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onDestroy() { web.stop(); port = 0; super.onDestroy() }
 
-    override fun page(): ByteArray = assets.open("index.html").use { it.readBytes() }
+    override fun file(name: String): ByteArray = assets.open(name).use { it.readBytes() }
 
-    override fun status(): String {
+    override fun handle(route: String, form: Map<String, String>): String? {
+        when (route) {
+            "GET status" -> return status()
+            "GET apps" -> return apps()
+            "POST launch" -> launch(form["id"].orEmpty())
+            "POST key" -> key(form["key"].orEmpty(), form["phase"].orEmpty())
+            "POST pair" -> remote.startPairing()
+            "POST pair/finish" -> remote.finishPairing(form["code"].orEmpty().trim())
+            else -> return Panel.get(this).api.handle(route, form)
+        }
+        return """{"ok":true}"""
+    }
+
+    private fun status(): String {
         val state = try { remote.connect(); "listo" }
             catch (e: TvRemote.NotPaired) { "vincular" }
             catch (e: Exception) { "no" }
@@ -55,9 +68,9 @@ class ControlService : Service(), Backend {
         return """{"equipo":${WebServer.quote("${Build.MANUFACTURER} ${Build.MODEL}")},"control":"$state","teclas":[${keys.joinToString(",") { "\"$it\"" }}]}"""
     }
 
-    override fun apps(): String {
+    private fun apps(): String {
         val inputs = Device.inputs(this).map { item("input:" + it.open.dataString, it.label, "entrada") }
-        val apps = Device.apps(this).map { item("app:" + it.launch.component!!.flattenToString(), it.label, "app") }
+        val apps = Device.apps(this).map { item(it.id, it.label, "app") }
         return (inputs + apps).joinToString(",", "[", "]")
     }
 
@@ -65,9 +78,9 @@ class ControlService : Service(), Backend {
         """{"id":${WebServer.quote(id)},"nombre":${WebServer.quote(name)},"tipo":"$kind"}"""
 
     /** Solo abre lo que aparece en la lista: la web no puede pedir una pantalla arbitraria. */
-    override fun launch(id: String) {
+    private fun launch(id: String) {
         val intent = if (id.startsWith("input:")) Device.inputs(this).find { "input:" + it.open.dataString == id }?.open
-            else Device.apps(this).find { "app:" + it.launch.component!!.flattenToString() == id }?.launch
+            else Device.apps(this).find { it.id == id }?.launch
         show(intent ?: throw Fail("app_missing"))
     }
 
@@ -79,7 +92,7 @@ class ControlService : Service(), Backend {
         (helper ?: this).startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    override fun key(name: String, phase: String) {
+    private fun key(name: String, phase: String) {
         val code = KEYS[name] ?: throw Fail("unknown_key")
         val direction = when (phase) { "inicio" -> TvRemote.START_LONG; "fin" -> TvRemote.END_LONG; else -> TvRemote.SHORT }
         try {
@@ -107,9 +120,6 @@ class ControlService : Service(), Backend {
         }
         return true
     }
-
-    override fun startPairing() = remote.startPairing()
-    override fun finishPairing(code: String) = remote.finishPairing(code)
 
     private fun identity(): Identity {
         val key = prefs.getString("key", null)

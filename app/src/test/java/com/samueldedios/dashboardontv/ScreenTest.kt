@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package com.samueldedios.dashboardontv
+
+import android.content.ComponentName
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Looper
+import android.view.View
+import java.io.File
+import java.time.Duration
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config as Setup
+import org.robolectric.annotation.GraphicsMode
+
+/** Dibuja las pantallas de verdad. Con CAPTURAS=carpeta guarda cada una como PNG. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Setup(sdk = [34], qualifiers = "es-rPE-w960dp-h540dp-land-television-xhdpi")
+class ScreenTest {
+    private fun install(vararg names: String) {
+        val pm = shadowOf(RuntimeEnvironment.getApplication().packageManager)
+        names.forEach { name ->
+            val c = ComponentName("com.example." + name.lowercase().filter(Char::isLetter), "Main")
+            pm.addActivityIfNotPresent(c).nonLocalizedLabel = name
+            pm.addIntentFilterForActivity(c, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER) })
+        }
+    }
+
+    private fun settle() { repeat(6) { Thread.sleep(80); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300)) } }
+
+    private fun shot(activity: MainActivity, name: String) {
+        val view = activity.window.decorView
+        view.measure(View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY))
+        view.layout(0, 0, 1920, 1080)
+        val bitmap = Bitmap.createBitmap(1920, 1080, Bitmap.Config.ARGB_8888).also { view.draw(Canvas(it)) }
+        val dir = System.getenv("CAPTURAS") ?: return
+        File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun dibujaLasPantallas() {
+        Class.forName("org.robolectric.shadows.ShadowWindowManagerGlobal").getDeclaredMethod("setInTouchMode", Boolean::class.java)
+            .apply { isAccessible = true }.invoke(null, false) // una TV se maneja con el control
+        android.os.SystemClock.setCurrentTimeMillis(1_798_650_000_000)
+        install("Netflix", "YouTube", "Prime Video", "TCL Channel", "BrowseHere", "MagiConnect", "Spotify", "Plex")
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        settle()
+        // Android de prueba no trae entradas de TV.
+        MainActivity::class.java.getDeclaredField("inputs").apply { isAccessible = true }
+            .set(activity, listOf("TV", "HDMI 1", "HDMI 2", "HDMI 3").map { InputEntry(it, Intent()) })
+        MainActivity::class.java.getDeclaredMethod("render").apply { isAccessible = true }.invoke(activity)
+        settle()
+        val root = activity.window.decorView
+        assertNotNull(root.findViewWithTag<View>("dev:demo-router1"))
+        root.findViewWithTag<View>("app:com.example.netflix/Main").requestFocus()
+        activity.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_UNKNOWN))
+        settle(); shot(activity, "inicio")
+        val api = Panel.get(activity).api
+        api.handle("POST settings", mapOf("theme" to "light", "font" to "serif", "size" to "large")); settle(); shot(activity, "claro")
+        api.handle("POST settings", mapOf("theme" to "dark", "font" to "manrope", "size" to "medium"))
+        settle()
+        assertEquals("conserva el foco", "app:com.example.netflix/Main", root.findFocus()?.tag)
+        root.findViewWithTag<View>("all").performClick(); settle(); shot(activity, "apps")
+        root.findViewWithTag<View>("first").performClick(); settle()
+        root.findViewWithTag<View>("setup").performClick(); settle(); shot(activity, "configurar")
+    }
+}
