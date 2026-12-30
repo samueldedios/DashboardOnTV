@@ -67,7 +67,9 @@ for _ in $(seq 40); do
   fi
   sleep 1
 done
-sleep 6; shot despues
+# Android cierra la app al reemplazarla; tiene que volver sola al panel.
+for _ in $(seq 20); do sleep 1; resumed | grep -q $app && break; done
+sleep 2; shot despues
 echo "API $api: versión $(version), confirmación pedida: $pedido"
 resumed
 adb logcat -d -b crash | tail -30

@@ -181,11 +181,18 @@ class Updater private constructor(private val app: Context) {
         runCatching { if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(service) else app.startService(service) }
         if (!prefs.getBoolean("visible", false)) return
         prefs.edit().remove("visible").apply()
-        // El servicio de accesibilidad, que puede abrir pantallas, tarda un momento en volver.
+        reopen(5)
+    }
+
+    /** El servicio de accesibilidad, que puede abrir pantallas, tarda unos segundos en volver: se intenta varias veces. */
+    private fun reopen(tries: Int) {
         main.postDelayed({
-            if (!MainActivity.visible) runCatching {
+            if (MainActivity.visible) return@postDelayed
+            runCatching {
                 (HomeKeyService.instance ?: app).startActivity(Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
+            // Una vez pedido desde el servicio ya no se insiste, por si la persona abrió otra app.
+            if (HomeKeyService.instance == null && tries > 1) reopen(tries - 1)
         }, 2000)
     }
 
