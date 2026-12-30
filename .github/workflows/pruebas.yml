@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: GPL-3.0-only
+name: Pruebas
+
+on:
+  push:
+    branches: [develop]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pruebas-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pruebas:
+    # La protección de main exige este nombre: si cambia, hay que cambiarlo también allí.
+    name: Compilar y probar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+      - name: Iniciar el televisor simulado
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet androidtvremote2==0.3.3 pyopenssl==26.5.1
+          mkdir "$RUNNER_TEMP/tv"
+          "$RUNNER_TEMP/venv/bin/python" tools/tv_simulada.py "$RUNNER_TEMP/tv" > "$RUNNER_TEMP/tv.log" 2>&1 &
+          timeout 30 bash -c 'until (exec 3<>/dev/tcp/127.0.0.1/16466) 2>/dev/null; do sleep 1; done' || { cat "$RUNNER_TEMP/tv.log"; exit 1; }
+          echo "TV_SIMULADA=$RUNNER_TEMP/tv" >> "$GITHUB_ENV"
+      - name: Compilar y probar
+        run: ./gradlew --no-daemon assembleDebug testDebugUnitTest
+      - name: Guardar el informe si algo falla
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: informe-de-pruebas
+          path: app/build/reports/tests/
+          if-no-files-found: ignore
+          retention-days: 7
