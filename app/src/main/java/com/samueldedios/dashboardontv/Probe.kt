@@ -42,7 +42,9 @@ object Probe {
     /** La causa distingue un certificado cambiado de un equipo apagado. */
     fun certChanged(e: IOException) = generateSequence<Throwable>(e) { it.cause }.take(8).any { it is ChangedCertificate }
 
-    fun count(value: Long): String = NumberFormat.getIntegerInstance().format(value)
+    /** Desde un millón se abrevia: en la tarjeta no caben tantas cifras. */
+    fun count(value: Long): String = if (value < 1_000_000) NumberFormat.getIntegerInstance().format(value)
+        else NumberFormat.getNumberInstance().apply { maximumFractionDigits = 2 }.format(value / 1e6) + " M"
 
     private fun mikrotik(d: DeviceConfig): Reading {
         val trust = Trust(d.cert)

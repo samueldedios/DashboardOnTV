@@ -13,7 +13,7 @@ import android.view.View
 class Chart(context: Context, private val look: Look, private val from: String, private val to: String) : View(context) {
     private val unit = resources.displayMetrics.density
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * unit; strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND }
-    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 9.5f * look.scale * unit; typeface = look.regular; color = look.dim }
+    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 10.5f * look.scale * unit; typeface = look.regular; color = look.dim }
     private val path = Path()
     private var down = emptyList<Float>()
     private var up = emptyList<Float>()

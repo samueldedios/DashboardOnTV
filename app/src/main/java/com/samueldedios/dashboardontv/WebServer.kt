@@ -7,27 +7,24 @@ import java.io.InputStream
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
-import java.security.MessageDigest
-import java.security.SecureRandom
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 
 /** Lo que la web puede pedirle al equipo. */
 interface Backend {
-    val pin: String
+    val access: Access
+    /** Rutas que puede usar quien solo tiene el PIN. Las demás exigen ser administrador. */
+    val open: Set<String>
     fun file(name: String): ByteArray
     /** Responde en JSON a rutas como "GET status"; null si la ruta no existe. */
     fun handle(route: String, form: Map<String, String>): String?
 }
 
 /** Servidor HTTP pequeño para la red local. Todo, salvo la página y el ingreso, exige un token. */
-class WebServer(private val backend: Backend, tokens: Set<String>, private val saveTokens: (Set<String>) -> Unit) {
-    private val tokens = LinkedHashSet(tokens)
+class WebServer(private val backend: Backend) {
     private val pool = Executors.newFixedThreadPool(8) as ThreadPoolExecutor
     private var server: ServerSocket? = null
-    private var failures = 0
-    private var blockedUntil = 0L
 
     val port get() = server?.localPort ?: 0
 
@@ -51,7 +48,7 @@ class WebServer(private val backend: Backend, tokens: Set<String>, private val s
             client.use {
                 it.soTimeout = 5_000
                 val request = read(BufferedInputStream(it.getInputStream())) ?: return
-                val (code, type, body) = try { route(request) } catch (e: Exception) { error(500, (e as? Fail)?.code ?: "unknown") }
+                val (code, type, body) = try { route(request) } catch (e: Exception) { failure(e) }
                 it.getOutputStream().apply {
                     write(("HTTP/1.1 $code X\r\nContent-Type: $type; charset=utf-8\r\nContent-Length: ${body.size}\r\n" +
                         "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n" +
@@ -70,29 +67,32 @@ class WebServer(private val backend: Backend, tokens: Set<String>, private val s
         if (!LOCAL_HOST.matches(r.headers["host"].orEmpty())) return error(403, "not_found")
         if (r.method == "GET" && r.path == "/") return Triple(200, "text/html", backend.file("index.html"))
         if (r.method == "GET" && r.path == "/manrope.ttf") return Triple(200, "font/ttf", backend.file("manrope.ttf"))
-        if (r.method == "POST" && r.path == "/api/login") return login(r.form["pin"].orEmpty())
+        val access = backend.access
+        if (r.method == "POST" && r.path == "/api/login") return token(access.login(r.form["pin"].orEmpty()))
         if (!r.path.startsWith("/api/")) return error(404, "not_found")
         val token = r.headers["x-token"]
-        if (token == null || synchronized(tokens) { token !in tokens }) return error(401, "need_pin")
-        return backend.handle("${r.method} ${r.path.removePrefix("/api/")}", r.form)?.let(::json) ?: error(404, "not_found")
+        if (token == null || !access.knows(token)) return error(401, "need_pin")
+        val admin = access.isAdmin(token)
+        val route = "${r.method} ${r.path.removePrefix("/api/")}"
+        when (route) {
+            "GET session" -> return json("""{"admin":$admin,"configured":${access.configured},"user":${quote(if (admin) access.user else "")}}""")
+            "POST logout" -> { access.logout(token); return json("""{"ok":true}""") }
+            "POST admin" -> return token(access.promote(token, r.form["user"].orEmpty(), r.form["password"].orEmpty()))
+        }
+        if (!admin && route !in backend.open) return error(403, "need_admin")
+        when (route) {
+            "POST admin/password" -> access.change(r.form["user"].orEmpty(), r.form["password"].orEmpty(), token)
+            "POST admin/pin" -> access.renewPin(token)
+            else -> return backend.handle(route, r.form)?.let(::json) ?: error(404, "not_found")
+        }
+        return json("""{"ok":true}""")
     }
 
-    @Synchronized private fun login(pin: String): Triple<Int, String, ByteArray> {
-        val now = System.nanoTime() / 1_000_000
-        if (failures >= 5 && now < blockedUntil) return error(429, "locked")
-        if (!MessageDigest.isEqual(pin.toByteArray(), backend.pin.toByteArray())) {
-            failures++
-            if (failures >= 5) blockedUntil = now + 60_000
-            return error(403, "wrong_pin")
-        }
-        failures = 0
-        val token = ByteArray(24).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
-        synchronized(tokens) {
-            tokens += token
-            while (tokens.size > 20) tokens.remove(tokens.first())
-            saveTokens(tokens.toSet())
-        }
-        return json("""{"token":"$token"}""")
+    private fun token(value: String) = json("""{"token":"$value"}""")
+
+    private fun failure(e: Exception): Triple<Int, String, ByteArray> {
+        val code = (e as? Fail)?.code ?: "unknown"
+        return error(when (code) { "locked" -> 429; "wrong_pin", "wrong_password" -> 403; else -> 500 }, code)
     }
 
     private fun json(body: String) = Triple(200, "application/json", body.toByteArray())

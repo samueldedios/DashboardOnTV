@@ -5,22 +5,33 @@ import java.net.HttpURLConnection
 import java.net.URL
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** Accesos que solo viven en memoria. */
+class FakeMemory : Access.Memory {
+    override var pin = "123456"
+    override var admin = ""
+    override var tokens = emptySet<String>()
+}
+
 class WebServerTest {
+    private val memory = FakeMemory()
     private val calls = mutableListOf<String>()
     private val backend = object : Backend {
-        override val pin = "123456"
+        override val access = Access(memory)
+        override val open = setOf("POST key", "POST launch", "GET otra")
         override fun file(name: String) = "<html>".toByteArray()
         override fun handle(route: String, form: Map<String, String>): String? {
             if (route == "POST key" && form["key"] == "x") throw Fail("unknown_key")
+            if (route == "GET config") return "{}"
             if (route != "POST key" && route != "POST launch") return null
             calls += listOfNotNull(route.removePrefix("POST "), form["key"], form["phase"], form["id"]).joinToString(" ")
             return "{}"
         }
     }
-    private val web = WebServer(backend, emptySet()) {}.apply { start(listOf(0)) }
+    private val web = WebServer(backend).apply { start(listOf(0)) }
 
     @After fun stop() = web.stop()
 
@@ -49,6 +60,31 @@ class WebServerTest {
         assertEquals("launch app:a.b/.C D", calls.single())
         assertEquals(500 to """{"error":"unknown_key"}""", call("/api/key", "key=x", t))
         assertEquals(404, call("/api/otra", null, t).first)
+    }
+
+    @Test fun soloElAdministradorConfigura() {
+        val family = token()
+        assertEquals(403 to """{"error":"need_admin"}""", call("/api/config", null, family))
+        assertEquals(403, call("/api/admin/pin", "a=1", family).first)
+        assertEquals(500 to """{"error":"short_password"}""", call("/api/admin", "user=samuel&password=corta", family))
+        val admin = call("/api/admin", "user=samuel&password=clave-larga", family).second.substringAfter(":\"").substringBefore("\"")
+        assertEquals(200, call("/api/config", null, admin).first)
+        assertEquals(401, call("/api/config", null, family).first)
+        assertFalse(memory.admin.contains("clave-larga"))
+        val other = token()
+        assertEquals(403, call("/api/admin", "user=samuel&password=clave-falsa", other).first)
+        assertEquals(403, call("/api/admin", "user=otro&password=clave-larga", other).first)
+        assertEquals("""{"admin":false,"configured":true,"user":""}""", call("/api/session", null, other).second)
+        val second = call("/api/admin", "user=Samuel&password=clave-larga", other).second.substringAfter(":\"").substringBefore("\"")
+        // Cambiar la contraseña saca al otro administrador; un PIN nuevo saca a los demás celulares.
+        assertEquals(200, call("/api/admin/password", "user=samuel&password=clave-nueva", admin).first)
+        assertEquals(401, call("/api/config", null, second).first)
+        val phone = token()
+        assertEquals(200, call("/api/admin/pin", "a=1", admin).first)
+        assertEquals(401, call("/api/session", null, phone).first)
+        assertEquals("los accesos sobreviven a un reinicio", true, Access(memory).isAdmin(admin))
+        assertEquals(200, call("/api/logout", "a=1", admin).first)
+        assertEquals(401, call("/api/config", null, admin).first)
     }
 
     @Test fun rechazaOtrosDominios() {

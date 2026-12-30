@@ -78,12 +78,40 @@ class PanelTest {
         for (n in listOf("A", "B")) api.handle("POST device", mapOf("type" to "ping", "name" to n, "address" to "1.1.1.1"))
         api.handle("POST device/move", mapOf("id" to store.config.devices[1].id, "up" to "true"))
         assertEquals(listOf("B", "A"), store.config.devices.map { it.name })
-        api.handle("POST settings", mapOf("font" to "serif", "size" to "enorme", "hidden" to "apps,x"))
-        assertEquals("serif", store.config.settings.font)
+        api.handle("POST settings", mapOf("font" to "lexend", "size" to "enorme", "hidden" to "apps,x"))
+        assertEquals("lexend", store.config.settings.font)
         assertEquals("medium", store.config.settings.size)
         assertEquals(setOf("apps"), store.config.settings.hidden)
         api.handle("POST pin", mapOf("id" to "app:x", "on" to "true"))
         assertEquals(listOf("app:x"), store.config.settings.pinned)
+    }
+
+    @Test fun guardaOtrasPantallas() {
+        api.handle("POST screen", mapOf("name" to "Sala", "address" to "192.168.1.21", "mac" to "aa-bb-cc-dd-ee-0f"))
+        assertEquals(Screen("Sala", "http://192.168.1.21:8787", "AA:BB:CC:DD:EE:0F"), store.config.screens.single())
+        assertEquals(store.config, Config.parse(saved) { it.reversed() })
+        assertThrows(Fail::class.java) { api.handle("POST screen", mapOf("name" to "X", "address" to "1.1.1.1", "mac" to "aa")) }
+        api.handle("POST screen/delete", mapOf("address" to "http://192.168.1.21:8787"))
+        assertTrue(store.config.screens.isEmpty())
+        val packet = Power.packet("AA:BB:CC:DD:EE:0F")
+        assertEquals(102, packet.size)
+        assertEquals(0x0F.toByte(), packet[101])
+    }
+
+    /** El asistente guarda la dirección solo si allí responde el servidor elegido. */
+    @Test fun elAsistenteEncuentraElServidor() {
+        FakeHttp { r -> if (r.path == "/manifest.json") Triple(200, """{"name":"Home Assistant"}""", "") else Triple(200, "up", "") }.use { server ->
+            val address = "127.0.0.1:${server.port}"
+            api.handle("POST homepage/find", mapOf("kind" to "ha", "address" to address))
+            assertEquals("http://$address", store.config.ha.address)
+            assertFalse(store.config.ha.on)
+            api.handle("POST homepage/find", mapOf("kind" to "homepage", "address" to address))
+            assertEquals("http://$address", store.config.homepage.address)
+        }
+        val before = store.config
+        for ((address, code) in listOf(base to "not_ha", "127.0.0.1:1" to "ha_down"))
+            assertEquals(code, assertThrows(Fail::class.java) { api.handle("POST homepage/find", mapOf("kind" to "ha", "address" to address)) }.code)
+        assertEquals(before, store.config)
     }
 
     @Test fun elMonitorActualizaYSeDetiene() {

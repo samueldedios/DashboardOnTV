@@ -27,6 +27,7 @@ class HomeKeyService : AccessibilityService() {
 
     fun press(name: String): Boolean = when {
         name == "atras" -> performGlobalAction(GLOBAL_ACTION_BACK)
+        name == "encender" -> Build.VERSION.SDK_INT >= 28 && performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
         Build.VERSION.SDK_INT < 33 -> false
         name == "arriba" -> performGlobalAction(GLOBAL_ACTION_DPAD_UP)
         name == "abajo" -> performGlobalAction(GLOBAL_ACTION_DPAD_DOWN)

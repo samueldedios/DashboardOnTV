@@ -48,6 +48,17 @@ class TvRemote(
         session!!.send(ProtoWriter().message(10) { int(1, code); int(2, direction) })
     }
 
+    /** Escribe en el cuadro de texto que esté activo en la TV. */
+    @Synchronized fun text(value: String) {
+        connect()
+        val s = session!!
+        if (!s.canType) throw Fail("no_text_field")
+        s.send(ProtoWriter().message(21) {
+            int(1, s.app); int(2, s.field)
+            message(3) { int(1, 1); message(2) { int(1, value.length); int(2, value.length); text(3, value) } }
+        })
+    }
+
     /** Pide el vínculo; la TV muestra un código de seis caracteres en pantalla. */
     @Synchronized fun startPairing() {
         pairing?.closeQuietly()
@@ -125,6 +136,10 @@ class TvRemote(
     private inner class Session(private val socket: SSLSocket) {
         private val ready = CountDownLatch(1)
         @Volatile var alive = true
+        /** Contadores con los que la TV reconoce el cuadro de texto activo. */
+        @Volatile var app = 0
+        @Volatile var field = 0
+        @Volatile var canType = false
 
         init {
             socket.soTimeout = 20_000 // la TV envía una señal cada 5 segundos
@@ -150,6 +165,13 @@ class TvRemote(
                 })
                 m.has(2) -> send(ProtoWriter().message(2) { int(1, FEATURES) })
                 m.has(8) -> send(ProtoWriter().message(9) { int(1, m.message(8)!!.int(1)) })
+                m.has(20) -> m.message(20)!!.let { k ->
+                    app = k.message(1)?.int(1) ?: 0
+                    field = k.message(2)?.int(1) ?: 0
+                    canType = field != 0
+                }
+                m.has(22) -> m.message(22)!!.message(2)?.let { field = it.int(1); canType = true }
+                m.has(21) -> m.message(21)!!.let { if (app == 0) app = it.int(1); if (field == 0) field = it.int(2); canType = true }
                 m.has(40) -> ready.countDown()
             }
         }
@@ -194,7 +216,7 @@ class TvRemote(
         private const val ALIAS = "control"
         private const val HEX = 3
         private const val INPUT = 1
-        private const val FEATURES = 1 or 2 or 32 or 64 // señal, teclas, encendido y volumen
+        private const val FEATURES = 1 or 2 or 4 or 32 or 64 // señal, teclas, texto, encendido y volumen
 
         private fun SSLSocket.send(message: ProtoWriter) { outputStream.write(message.framed()); outputStream.flush() }
         private fun Socket.closeQuietly() { runCatching { close() } }

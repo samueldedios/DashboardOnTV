@@ -136,7 +136,7 @@ class HomeAssistantTest {
         assertEquals("un puerto sin cable no es una falla del router", State.OK, read("MikroTik Router").state)
         assertEquals(State.STOPPED, read("web").state)
         assertEquals(listOf("cpu=2 %"), read("dns").text())
-        assertEquals(listOf("queries=1,757,962", "latency=28 ms"), read("AdGuard Home").text())
+        assertEquals(listOf("queries=1.76 M", "latency=28 ms"), read("AdGuard Home").text())
         assertEquals(listOf("containers=11 / 12"), read("local").text())
         assertEquals(listOf("cpu=9 %", "disk=62 %"), read("NAS Asustor").text())
         read("Cámara principal").run { assertEquals(State.DOWN, state); assertEquals("14m", HomeAssistantClient.duration(System.currentTimeMillis() / 1000 - since)) }

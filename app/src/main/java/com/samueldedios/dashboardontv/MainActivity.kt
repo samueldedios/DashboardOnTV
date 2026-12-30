@@ -1,23 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.samueldedios.dashboardontv
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.ActivityManager
+import android.app.role.RoleManager
 import android.content.Intent
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.StatFs
 import android.os.SystemClock
 import android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS
 import android.provider.Settings.ACTION_HOME_SETTINGS
+import android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
 import android.provider.Settings.ACTION_SETTINGS
+import android.text.Editable
+import android.text.InputType
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.text.format.DateFormat
 import android.text.format.Formatter
 import android.view.Gravity
@@ -26,6 +36,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
@@ -34,17 +46,24 @@ import android.widget.ScrollView
 import android.widget.TextClock
 import android.widget.TextView
 import android.widget.Toast
+import io.nayuki.qrcodegen.QrCode
 import java.util.Locale
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
-    private enum class Page { HOME, APPS, SETUP }
+    private enum class Page { WELCOME, HOME, APPS, PHONE, SETUP }
 
     private val panel by lazy { Panel.get(this) }
     private val main = Handler(Looper.getMainLooper())
     private lateinit var root: FrameLayout
     private lateinit var look: Look
     private var page = Page.HOME
+    /** Paso del asistente inicial y lo escrito hasta ahora. */
+    private var step = 0
+    private val typed = HashMap<String, String>()
+    private var kind = "ha"
+    private var problem = ""
+    private var busy = false
     private var apps: List<AppEntry> = emptyList()
     private var inputs: List<InputEntry> = emptyList()
     private var loaded = false
@@ -56,13 +75,15 @@ class MainActivity : Activity() {
     private var storage: TextView? = null
     private var address: TextView? = null
     private var diagnostics: TextView? = null
+    private var code: ImageView? = null
+    private var coded = ""
 
     private val tick = object : Runnable {
         override fun run() {
             refreshHeader()
             if (demo()) refreshCards()
             // El reloj avanza solo; lo demás cambia poco y no merece despertar a la TV.
-            main.postDelayed(this, if (demo() || page == Page.SETUP || ControlService.port == 0) 3000 else 30_000)
+            main.postDelayed(this, if (demo() || page == Page.SETUP || page == Page.PHONE || page == Page.WELCOME || ControlService.port == 0) 3000 else 30_000)
         }
     }
 
@@ -70,6 +91,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         root = FrameLayout(this)
         setContentView(root)
+        if (!panel.store.config.settings.welcomed) page = Page.WELCOME
         render()
     }
 
@@ -100,7 +122,7 @@ class MainActivity : Activity() {
     /** El botón Inicio vuelve siempre a la primera pantalla. */
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
-        go(Page.HOME)
+        if (page != Page.WELCOME) go(Page.HOME)
     }
 
     /** Lee apps y entradas fuera del hilo de pantalla: en equipos lentos tarda. */
@@ -137,13 +159,13 @@ class MainActivity : Activity() {
         val focus = if (moved) root.findFocus()?.tag else null
         look = Look(this, panel.store.config.settings)
         cards.clear()
-        notice = null; memory = null; storage = null; address = null; diagnostics = null
+        notice = null; memory = null; storage = null; address = null; diagnostics = null; code = null; coded = ""
         root.background = look.background()
         root.removeAllViews()
-        root.addView(when (page) { Page.HOME -> home(); Page.APPS -> allApps(); Page.SETUP -> setup() }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        root.addView(when (page) { Page.WELCOME -> welcome(); Page.HOME -> home(); Page.APPS -> allApps(); Page.PHONE -> phone(); Page.SETUP -> setup() }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         refreshHeader()
         refreshCards()
-        val first = listOfNotNull(focus, apps.firstOrNull()?.id.takeIf { page == Page.APPS }, FIRST, shortcuts().firstOrNull()?.id, "settings", "setup")
+        val first = listOfNotNull(focus, apps.firstOrNull()?.id.takeIf { page == Page.APPS }, "address:$kind", "user", NEXT, FIRST, shortcuts().firstOrNull()?.id, "settings", "setup")
         (first.firstNotNullOfOrNull { root.findViewWithTag<View?>(it) } ?: root).requestFocus()
     }
 
@@ -186,13 +208,17 @@ class MainActivity : Activity() {
             addView(it, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
         }
         addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-        memory = text(11f, look.dim).also { addView(it) }
-        storage = text(11f, look.dim).also { it.setPadding(dp(14), 0, dp(14), 0); addView(it) }
-        address = text(11f, look.ink, "", look.bold).also {
-            it.setPadding(dp(12), dp(7), dp(12), dp(7))
-            it.button("setup") { go(Page.SETUP) }
-            addView(it)
+        if (look.scale < 1.3f) { // con texto grande no entran
+            memory = text(11f, look.dim).also { addView(it) }
+            storage = text(11f, look.dim).also { it.setPadding(dp(14), 0, dp(14), 0); addView(it) }
         }
+        addView(line().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            button("setup") { go(Page.PHONE) }
+            addView(icon(R.drawable.ic_phone, look.ink), LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(7) })
+            address = text(11f, look.ink, "", look.bold).also { addView(it) }
+        })
     }
 
     /** Entradas y apps comparten una fila; si no caben, se desplaza con el foco. */
@@ -241,7 +267,7 @@ class MainActivity : Activity() {
     }
 
     private fun list(devices: List<DeviceConfig>) = column().apply {
-        devices.forEachIndexed { i, d -> addView(row(d), height(46, 6, i)) }
+        devices.forEachIndexed { i, d -> addView(row(d), height(41, 5, i)) }
     }
 
     /** Alto fijo por fila; con texto grande crece y el panel se desplaza. */
@@ -282,7 +308,7 @@ class MainActivity : Activity() {
             if (values.childCount != items.size) {
                 values.removeAllViews()
                 items.forEach { _ ->
-                    values.addView(column().apply { addView(text(15f, look.ink, "", look.bold)); addView(text(10.5f, look.dim)) }, weighted(1f))
+                    values.addView(column().apply { addView(text(15f * minOf(1f, 1.2f / look.scale), look.ink, "", look.bold)); addView(text(10.5f, look.dim)); setPadding(0, 0, dp(5), 0) }, weighted(1f))
                 }
             }
             items.forEachIndexed { i, (value, label) ->
@@ -333,17 +359,206 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun setup() = page(R.string.web_title) {
-        address = text(17f, look.ink, "", look.bold).also(::addView)
-        addView(heading(R.string.diagnostics).apply { setPadding(0, dp(20), 0, dp(6)) })
+    /** El QR lleva la dirección y el PIN: abre el control en el celular sin escribir nada. */
+    private fun phone() = page(R.string.phone_title) {
+        withCode {
+                listOf(R.string.phone_step1, R.string.phone_step2, R.string.phone_step3).forEachIndexed { i, step ->
+                    addView(text(15f, look.ink, "${i + 1}. " + getString(step)).apply { maxLines = 3; setPadding(0, 0, 0, dp(12)) })
+                }
+                address = text(15f, look.ink, "", look.bold).also { it.maxLines = 3; it.setLineSpacing(0f, 1.35f); addView(it) }
+                addView(text(12.5f, look.dim, getString(R.string.phone_family)).apply { maxLines = 4; setPadding(0, dp(14), 0, dp(18)) })
+                addView(iconTile(R.drawable.ic_gear, getString(R.string.diagnostics_open), "diagnostics") { go(Page.SETUP) }, LinearLayout.LayoutParams(dp(260), dp(48)))
+        }
+    }
+
+    private fun LinearLayout.withCode(side: LinearLayout.() -> Unit) = addView(line().apply {
+        code = ImageView(context).apply { contentDescription = getString(R.string.phone_title) }.also {
+            addView(it, LinearLayout.LayoutParams(dp(QR), dp(QR)).apply { marginEnd = dp(36) })
+        }
+        addView(column().apply(side), weighted(1f))
+    })
+
+    // --- Asistente inicial ---
+
+    private class Permission(val name: Int, val help: Int, val done: Boolean, val ask: () -> Unit)
+
+    /** Lo que se puede conceder desde la propia TV. Lo que el fabricante bloquee queda para ADB. */
+    private fun permissions() = listOfNotNull(
+        Permission(R.string.set_home, R.string.set_home_help, Device.homePackage(this) == packageName) { askHome() },
+        Permission(R.string.enable_home_key, R.string.home_key_help, HomeKeyService.running) { open(ACTION_ACCESSIBILITY_SETTINGS) },
+        Permission(R.string.stay_awake, R.string.stay_awake_help, getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) { askAwake() },
+    )
+
+    @SuppressLint("BatteryLife") // sin esto, el control web no responde con la TV en reposo
+    private fun askAwake() = open(Intent(ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+
+    private fun askHome() {
+        if (Build.VERSION.SDK_INT >= 29) {
+            val roles = getSystemService(RoleManager::class.java)
+            if (roles?.isRoleAvailable(RoleManager.ROLE_HOME) == true) try {
+                @Suppress("DEPRECATION") startActivityForResult(roles.createRequestRoleIntent(RoleManager.ROLE_HOME), 1)
+                return
+            } catch (e: Exception) {} // algunas TV anuncian la opción pero no traen la pantalla
+        }
+        open(ACTION_HOME_SETTINGS)
+    }
+
+    private fun turn(next: Int) {
+        step = next
+        problem = ""
+        moved = false
+        render()
+    }
+
+    private fun finishWelcome() {
+        panel.store.update { c -> c.copy(settings = c.settings.copy(welcomed = true)) }
+        typed.clear()
+        step = 0
+        go(Page.HOME)
+    }
+
+    private fun welcome(): View {
+        val titles = listOf(R.string.welcome_permissions, R.string.welcome_server, R.string.welcome_user, R.string.welcome_phone)
+        val content = column().apply {
+            setPadding(dp(60), dp(28), dp(60), dp(28))
+            addView(text(12f, look.ok, getString(R.string.welcome_step, step + 1, titles.size), look.bold))
+            addView(text(21f, look.ink, getString(titles[step]), look.bold).apply { setPadding(0, dp(6), 0, dp(14)) })
+            when (step) { 0 -> welcomePermissions(); 1 -> welcomeServer(); 2 -> welcomeUser(); else -> welcomePhone() }
+        }
+        return ScrollView(this).apply { isFillViewport = true; isFocusable = false; clipChildren = false; addView(content) }
+    }
+
+    private fun LinearLayout.welcomePermissions() {
+        paragraph(getString(R.string.welcome_permissions_help))
+        permissions().forEach { p ->
+            addView(line().apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16), dp(10), dp(16), dp(10))
+                button("ask:" + p.name) { p.ask() }
+                addView(column().apply {
+                    addView(text(14f, look.ink, getString(p.name), look.bold))
+                    addView(text(11.5f, look.dim, getString(p.help)).apply { maxLines = 2 })
+                }, weighted(1f))
+                addView(text(12.5f, if (p.done) look.ok else look.warn, getString(if (p.done) R.string.granted else R.string.grant), look.bold).apply { setPadding(dp(14), 0, 0, 0) })
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        }
+        buttons(R.string.next to { turn(1) })
+        paragraph(getString(R.string.welcome_adb))
+    }
+
+    private fun LinearLayout.welcomeServer() {
+        paragraph(getString(R.string.welcome_server_help))
+        addView(line().apply {
+            for ((value, name) in listOf("ha" to R.string.home_assistant, "homepage" to R.string.homepage)) addView(
+                iconTile(if (kind == value) R.drawable.ic_check else R.drawable.ic_server, getString(name), "kind:$value") { kind = value; render() },
+                LinearLayout.LayoutParams(dp(200), dp(44)).apply { marginEnd = dp(10) })
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(12) })
+        field("address:$kind", getString(R.string.server_address), if (kind == "ha") "192.168.1.10:8123" else "192.168.1.10:3000", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
+        problemLine()
+        buttons(R.string.connect to { work { panel.api.handle("POST homepage/find", mapOf("kind" to kind, "address" to typed["address:$kind"].orEmpty())); 2 } },
+            R.string.later to { turn(2) })
+    }
+
+    private fun LinearLayout.welcomeUser() {
+        if (panel.access.configured) {
+            paragraph(getString(R.string.welcome_user_ready, panel.access.user))
+            buttons(R.string.next to { turn(3) })
+            return
+        }
+        paragraph(getString(R.string.welcome_user_help))
+        field("user", getString(R.string.user), "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+        field("password", getString(R.string.password), getString(R.string.password_hint), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        field("again", getString(R.string.password_again), "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        problemLine()
+        buttons(R.string.create to {
+            if (typed["password"] != typed["again"]) { problem = getString(R.string.error_passwords); render() }
+            else work { panel.access.change(typed["user"].orEmpty(), typed["password"].orEmpty()); typed -= listOf("password", "again"); 3 }
+        })
+    }
+
+    private fun LinearLayout.welcomePhone() = withCode {
+        paragraph(getString(R.string.phone_step1))
+        paragraph(getString(R.string.phone_step2))
+        paragraph(getString(R.string.welcome_phone_help))
+        address = text(14f, look.ink, "", look.bold).also { it.maxLines = 3; it.setLineSpacing(0f, 1.35f); addView(it) }
+        buttons(R.string.finish to { finishWelcome() })
+    }
+
+    /** Hace algo lento fuera de la pantalla y avanza al paso que devuelva, o muestra por qué falló. */
+    private fun work(run: () -> Int) {
+        if (busy) return
+        busy = true
+        problem = getString(R.string.working)
+        render()
+        thread {
+            val (next, error) = try { run() to "" } catch (e: Exception) { step to failText((e as? Fail)?.code) }
+            main.post {
+                busy = false
+                if (error.isEmpty()) turn(next) else { problem = error; render() }
+            }
+        }
+    }
+
+    private fun failText(code: String?) = getString(when (code) {
+        "bad_address" -> R.string.error_address
+        "ha_down", "homepage_down" -> R.string.error_no_server
+        "not_ha", "not_homepage" -> R.string.error_not_server
+        "need_user" -> R.string.error_user
+        "short_password" -> R.string.error_password
+        else -> R.string.error_other
+    })
+
+    private fun LinearLayout.paragraph(value: String) =
+        addView(text(13f, look.dim, value).apply { maxLines = 6; setLineSpacing(0f, 1.2f); setPadding(0, 0, 0, dp(12)) })
+
+    private fun LinearLayout.problemLine() {
+        if (problem.isNotEmpty()) addView(text(13f, if (busy) look.dim else look.bad, problem, look.bold).apply { maxLines = 3; setPadding(0, 0, 0, dp(10)) })
+    }
+
+    private fun LinearLayout.buttons(vararg list: Pair<Int, () -> Unit>) = addView(line().apply {
+        list.forEachIndexed { i, (label, run) ->
+            addView(text(14f, look.ink, getString(label), look.bold).apply {
+                gravity = Gravity.CENTER
+                button(if (i == 0) NEXT else "later", run)
+            }, LinearLayout.LayoutParams(dp(170), dp(46)).apply { marginEnd = dp(10) })
+        }
+    }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4); bottomMargin = dp(12) })
+
+    private fun LinearLayout.field(key: String, label: String, hint: String, type: Int) {
+        addView(text(12f, look.dim, label).apply { setPadding(0, 0, 0, dp(4)) })
+        addView(EditText(context).apply {
+            style(14f, look.ink, look.regular)
+            setSingleLine()
+            inputType = type // después de setSingleLine, que si no muestra la contraseña
+            typeface = look.regular // el tipo de contraseña cambia la letra
+            this.hint = hint
+            setHintTextColor(look.off)
+            setText(typed[key].orEmpty())
+            setSelection(text.length)
+            imeOptions = EditorInfo.IME_ACTION_NEXT or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            setPadding(dp(14), 0, dp(14), 0)
+            tag = key
+            contentDescription = label
+            background = focusable()
+            addTextChangedListener(object : TextWatcher {
+                override fun afterTextChanged(value: Editable) { typed[key] = value.toString() }
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            })
+        }, LinearLayout.LayoutParams(dp(460), dp(44)).apply { bottomMargin = dp(12) })
+    }
+
+    private fun setup() = page(R.string.diagnostics) {
         diagnostics = text(13f, look.dim).also { it.maxLines = 8; it.setLineSpacing(0f, 1.25f); addView(it) }
         addView(line().apply {
             fun add(label: Int, action: String) = addView(iconTile(R.drawable.ic_gear, getString(label), action) { open(action) },
-                LinearLayout.LayoutParams(dp(210), dp(48)).apply { marginEnd = dp(8) })
+                LinearLayout.LayoutParams(dp(240), dp(48)).apply { marginEnd = dp(8) })
             add(R.string.set_home, ACTION_HOME_SETTINGS)
             add(R.string.enable_home_key, ACTION_ACCESSIBILITY_SETTINGS)
             add(R.string.tv_settings, ACTION_SETTINGS)
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16) })
+        addView(iconTile(R.drawable.ic_check, getString(R.string.welcome_again), "again") { step = 0; go(Page.WELCOME) },
+            LinearLayout.LayoutParams(dp(240), dp(48)).apply { topMargin = dp(8) })
     }
 
     private fun page(title: Int, fill: LinearLayout.() -> Unit): View {
@@ -395,12 +610,16 @@ class MainActivity : Activity() {
         storage?.text = getString(R.string.free_storage, Formatter.formatShortFileSize(this, StatFs(filesDir.path).availableBytes))
         val ip = ControlService.addresses().firstOrNull()
         val port = ControlService.port
+        val ready = ip != null && port != 0
         address?.text = when {
-            ip == null -> getString(if (page == Page.SETUP) R.string.web_no_network else R.string.configure_offline)
+            ip == null -> getString(if (page != Page.HOME) R.string.web_no_network else R.string.configure_offline)
             port == 0 -> getString(R.string.web_starting)
-            page == Page.SETUP -> getString(R.string.web_open, "http://$ip:$port", ControlService.pin(this))
-            else -> getString(R.string.configure, "$ip:$port", ControlService.pin(this))
+            page != Page.HOME -> getString(R.string.phone_manual, "http://$ip:$port", ControlService.pin(this))
+            else -> getString(R.string.phone_title)
         }
+        code?.visibility = if (ready) View.VISIBLE else View.GONE
+        // Al terminar el asistente, el enlace lleva directo a la configuración.
+        if (ready) showCode("http://$ip:$port/#p=${ControlService.pin(this)}" + if (page == Page.WELCOME) "&c" else "")
         val home = Device.homePackage(this)
         diagnostics?.text = listOf(
             getString(R.string.diag_device, "${Build.MANUFACTURER} ${Build.MODEL}", Build.VERSION.RELEASE, Build.VERSION.SDK_INT),
@@ -408,6 +627,18 @@ class MainActivity : Activity() {
             getString(if (HomeKeyService.running) R.string.diag_key_on else R.string.diag_key_off) + (HomeKeyService.lastKey?.let { " ($it)" } ?: ""),
             getString(R.string.diag_inputs, inputs.size),
         ).joinToString("\n")
+    }
+
+    private fun showCode(link: String) {
+        val view = code ?: return
+        if (link == coded) return
+        coded = link
+        val qr = QrCode.encodeText(link, QrCode.Ecc.MEDIUM)
+        // Cada punto se amplía sin suavizar; el margen blanco de cuatro puntos es parte del código.
+        val size = qr.size + 8
+        val image = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        for (y in 0 until size) for (x in 0 until size) image.setPixel(x, y, if (qr.getModule(x - 4, y - 4)) 0xFF000000.toInt() else 0xFFFFFFFF.toInt())
+        view.setImageDrawable(BitmapDrawable(resources, image).apply { setFilterBitmap(false); setAntiAlias(false) })
     }
 
     private fun color(state: State) = when (state) { State.OK -> look.ok; State.WAITING, State.STOPPED, State.STALE -> look.off; else -> look.bad }
@@ -473,7 +704,11 @@ class MainActivity : Activity() {
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode != KeyEvent.KEYCODE_BACK) return super.onKeyUp(keyCode, event)
-        go(Page.HOME)
+        when (page) {
+            Page.WELCOME -> if (step > 0) turn(step - 1)
+            Page.SETUP -> go(Page.PHONE)
+            else -> go(Page.HOME)
+        }
         return true
     }
 
@@ -498,10 +733,10 @@ class MainActivity : Activity() {
 
     private fun iconTile(image: Int, label: String, tag: String, run: () -> Unit): View = line().apply {
         gravity = Gravity.CENTER
-        setPadding(dp(8), 0, dp(8), 0)
+        setPadding(dp(4), 0, dp(4), 0)
         button(tag, run)
-        addView(icon(image, look.ink), LinearLayout.LayoutParams(dp(17), dp(17)).apply { marginEnd = dp(7) })
-        addView(text(12f, look.ink, label, look.bold))
+        addView(icon(image, look.ink), LinearLayout.LayoutParams(dp(17), dp(17)).apply { marginEnd = dp(5) })
+        addView(text(12f * minOf(1f, 1.15f / look.scale), look.ink, label, look.bold)) // con texto grande no cabría
     }
 
     private fun icon(image: Int, tint: Int) = ImageView(this).apply { setImageResource(image); imageTintList = ColorStateList.valueOf(tint) }
@@ -510,10 +745,7 @@ class MainActivity : Activity() {
         tag = id
         isFocusable = true
         isClickable = true
-        background = StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused), shape(look.card, look.ink, 2))
-            addState(intArrayOf(), shape(look.card, 0, 0))
-        }
+        background = focusable()
         if (Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false
         setOnClickListener { run() }
         // El foco se nota de lejos: la tarjeta crece un poco y pasa por encima de las vecinas.
@@ -522,6 +754,11 @@ class MainActivity : Activity() {
             v.animate().scaleX(if (focused) grow else 1f).scaleY(if (focused) grow else 1f)
                 .translationZ(if (focused) dp(6).toFloat() else 0f).setDuration(130).start()
         }
+    }
+
+    private fun focusable() = StateListDrawable().apply {
+        addState(intArrayOf(android.R.attr.state_focused), shape(look.card, look.ink, 2))
+        addState(intArrayOf(), shape(look.card, 0, 0))
     }
 
     private fun shape(fill: Int, edge: Int, width: Int): Drawable = GradientDrawable().apply {
@@ -561,7 +798,9 @@ class MainActivity : Activity() {
     companion object {
         private const val COLUMNS = 6
         private const val WIDTH = 880
+        private const val QR = 330
         private const val FIRST = "first"
+        private const val NEXT = "next"
         @Volatile var visible = false
     }
 }

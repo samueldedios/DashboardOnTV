@@ -8,7 +8,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
 
 /** Servidor HTTP mínimo con conexiones persistentes. La respuesta es código, cuerpo y cabeceras extra. */
-class FakeHttp(private val answer: (Request) -> Triple<Int, String, String>) {
+class FakeHttp(private val answer: (Request) -> Triple<Int, String, String>) : AutoCloseable {
     class Request(val path: String, private val headers: List<String>, val body: String) {
         fun header(name: String) = headers.find { it.startsWith("$name: ", true) }?.substringAfter(": ").orEmpty()
     }
@@ -40,5 +40,5 @@ class FakeHttp(private val answer: (Request) -> Triple<Int, String, String>) {
         }
     }
 
-    fun close() { server.close(); clients.forEach { it.close() } }
+    override fun close() { server.close(); clients.forEach { it.close() } }
 }

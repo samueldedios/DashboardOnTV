@@ -25,19 +25,18 @@ class Look(context: Context, val settings: Settings) {
     val off = if (dark) 0xFF8B93A1.toInt() else 0xFF667080.toInt()
     val warn = if (dark) 0xFFFBBF24.toInt() else 0xFF8A5A00.toInt()
     val up = if (dark) 0xFF60A5FA.toInt() else 0xFF1D5FBF.toInt()
-    val scale = when (settings.size) { "small" -> 0.9f; "large" -> 1.15f; else -> 1f }
+    val scale = when (settings.size) { "small" -> 1f; "large" -> 1.4f; else -> 1.2f }
 
     val regular = face(context, 400)
     val bold = face(context, 600)
 
     private fun face(context: Context, weight: Int): Typeface {
         val style = if (weight > 500) Typeface.BOLD else Typeface.NORMAL
-        val family = when (settings.font) { "condensed" -> "sans-serif-condensed"; "serif" -> "serif"; "mono" -> "monospace"; else -> "sans-serif" }
-        // Los grosores de Manrope están en un solo archivo; Android los distingue desde la versión 8.
-        if (settings.font == "manrope" && Build.VERSION.SDK_INT >= 26) runCatching {
-            Typeface.Builder(context.assets, "manrope.ttf").setFontVariationSettings("'wght' $weight").build()
+        // Los grosores de cada letra están en un solo archivo; Android los distingue desde la versión 8.
+        if (settings.font != "sans" && Build.VERSION.SDK_INT >= 26) runCatching {
+            Typeface.Builder(context.assets, "${settings.font}.ttf").setFontVariationSettings("'wght' $weight").build()
         }.getOrNull()?.let { return it }
-        return Typeface.create(family, style)
+        return Typeface.create("sans-serif", style)
     }
 
     fun background(): Drawable = object : Drawable() {

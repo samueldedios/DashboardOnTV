@@ -27,7 +27,14 @@ data class Settings(
     val theme: String = "dark",
     val hidden: Set<String> = emptySet(),
     val pinned: List<String> = emptyList(),
+    /** Mantiene la web despierta con la pantalla apagada, para poder encenderla desde el celular. */
+    val standby: Boolean = true,
+    /** Ya se completó el asistente inicial. */
+    val welcomed: Boolean = false,
 )
+
+/** Otra TV de la casa con esta app. [mac] sirve para encenderla por la red. */
+data class Screen(val name: String, val address: String, val mac: String = "")
 
 /** Algo que el servidor del usuario ya vigila. [type] es el widget que tiene en Homepage o la clase de equipo en Home Assistant. */
 data class Service(
@@ -93,6 +100,7 @@ data class Config(
     val devices: List<DeviceConfig> = emptyList(),
     val homepage: Server = Server("homepage"),
     val ha: Server = Server("ha"),
+    val screens: List<Screen> = emptyList(),
 ) {
     /** El servidor en uso; si ninguno está activo, uno apagado. */
     val server get() = if (ha.on) ha else homepage
@@ -109,7 +117,7 @@ data class Config(
         .put("devices", JSONArray(devices.map { d ->
             deviceJson(d).put("pass", if (d.pass.isEmpty()) "" else seal(d.pass)).put("cert", d.cert)
         }))
-        .put("homepage", serverJson(homepage, seal)).put("ha", serverJson(ha, seal)).toString()
+        .put("homepage", serverJson(homepage, seal)).put("ha", serverJson(ha, seal)).put("screens", screensJson(screens)).toString()
 
     private fun serverJson(h: Server, seal: (String) -> String) = JSONObject().put("on", h.on).put("address", h.address).put("every", h.every)
         .put("pass", if (h.pass.isEmpty()) "" else seal(h.pass)).put("cert", h.cert)
@@ -124,7 +132,7 @@ data class Config(
         val GROUPS = setOf("network", "devices")
         val SECTIONS = setOf("inputs", "apps", "network", "devices")
         private val OPTIONS = mapOf(
-            "font" to setOf("manrope", "sans", "condensed", "serif", "mono"),
+            "font" to setOf("manrope", "inter", "lexend", "outfit", "sans"),
             "size" to setOf("small", "medium", "large"),
             "background" to setOf("mountains", "plain"),
             "theme" to setOf("dark", "light"),
@@ -132,9 +140,11 @@ data class Config(
 
         fun option(name: String, value: String, current: String) = if (value in OPTIONS.getValue(name)) value else current
 
+        fun screensJson(list: List<Screen>) = JSONArray(list.map { JSONObject().put("name", it.name).put("address", it.address).put("mac", it.mac) })
+
         fun settingsJson(s: Settings): JSONObject = JSONObject().put("demo", s.demo).put("font", s.font).put("size", s.size)
             .put("background", s.background).put("theme", s.theme)
-            .put("hidden", JSONArray(s.hidden.toList())).put("pinned", JSONArray(s.pinned))
+            .put("hidden", JSONArray(s.hidden.toList())).put("pinned", JSONArray(s.pinned)).put("standby", s.standby).put("welcomed", s.welcomed)
 
         fun deviceJson(d: DeviceConfig): JSONObject = JSONObject().put("id", d.id).put("name", d.name).put("type", d.type)
             .put("address", d.address).put("user", d.user).put("every", d.every).put("group", d.group)
@@ -145,8 +155,9 @@ data class Config(
             fun strings(key: String) = s.getJSONArray(key).let { a -> List(a.length()) { a.getString(it) } }
             val list = root.getJSONArray("devices")
             return Config(
-                Settings(s.getBoolean("demo"), s.getString("font"), s.getString("size"), s.getString("background"),
-                    s.getString("theme"), strings("hidden").toSet(), strings("pinned")),
+                Settings(s.getBoolean("demo"), option("font", s.getString("font"), "manrope"), s.getString("size"), s.getString("background"),
+                    s.getString("theme"), strings("hidden").toSet(), strings("pinned"), s.optBoolean("standby", true),
+                    s.optBoolean("welcomed", true) /* quien ya usaba la app no repite el asistente */),
                 List(list.length()) { i ->
                     val d = list.getJSONObject(i)
                     DeviceConfig(d.getString("id"), d.getString("name"), d.getString("type"), d.getString("address"),
@@ -155,6 +166,8 @@ data class Config(
                 },
                 // Las versiones anteriores a la 0.5 no guardaban Homepage; las anteriores a la 0.6, Home Assistant.
                 server("homepage", root.optJSONObject("homepage"), open), server("ha", root.optJSONObject("ha"), open),
+                root.optJSONArray("screens")?.let { a -> List(a.length()) { a.getJSONObject(it) } }.orEmpty()
+                    .map { Screen(it.getString("name"), it.getString("address"), it.getString("mac")) },
             )
         }
 
@@ -212,6 +225,14 @@ class ConfigApi(
     private val client: Source,
     private val probe: (DeviceConfig) -> Reading,
 ) {
+    private fun find(kind: String, address: String) {
+        val ha = kind == "ha"
+        val (_, body) = try { Probe.exchange(address, if (ha) "/manifest.json" else "/api/healthcheck", Probe.Trust("")) }
+            catch (e: java.io.IOException) { throw Fail(if (ha) "ha_down" else "homepage_down") }
+        if (ha && "Home Assistant" !in body) throw Fail("not_ha")
+        if (!ha && "up" !in body) throw Fail("not_homepage")
+    }
+
     private fun state(id: String) = monitor.reading(id).let { it.error ?: it.state.name.lowercase() }
 
     private fun serverJson(h: Server) = JSONObject().put("on", h.on).put("address", h.address).put("every", h.every).put("hasPass", h.pass.isNotEmpty())
@@ -233,6 +254,7 @@ class ConfigApi(
                 val s = c.settings
                 fun pick(name: String, now: String) = Config.option(name, form[name] ?: now, now)
                 c.copy(settings = s.copy(
+                    standby = form["standby"]?.let { it == "true" } ?: s.standby,
                     demo = form["demo"]?.let { it == "true" } ?: s.demo,
                     font = pick("font", s.font), size = pick("size", s.size),
                     background = pick("background", s.background), theme = pick("theme", s.theme),
@@ -251,6 +273,13 @@ class ConfigApi(
                 store.update { c -> c.copy(settings = c.settings.copy(demo = false)).with(wanted.copy(services = services, cert = cert)) }
                 monitor.refreshAll()
             }
+            // Desde el asistente de la TV: guarda la dirección si allí hay un servidor. El token se pega después en la web.
+            "POST homepage/find" -> {
+                val kind = form["kind"].orEmpty()
+                val address = Config.address("homepage", form["address"].orEmpty())
+                find(kind, address)
+                store.update { c -> if (c.server(kind).address == address) c else c.with(Server(kind, address = address)) }
+            }
             "POST homepage/source" -> {
                 store.update { c ->
                     val h = c.server(form["kind"].orEmpty())
@@ -265,6 +294,16 @@ class ConfigApi(
                 val h = listOf(c.homepage, c.ha).find { h -> h.services.any { it.id == id } }
                 if (h == null || place != "none" && place !in Config.GROUPS) c else c.with(h.copy(places = h.places + (id to place)))
             }
+            "POST screen" -> {
+                val name = form["name"].orEmpty().trim().take(40).ifEmpty { throw Fail("need_name") }
+                val address = Config.address("screen", form["address"].orEmpty()).let { if (URI(it).port < 0) "$it:8787" else it }
+                val screen = Screen(name, address, Power.mac(form["mac"].orEmpty()))
+                store.update { c ->
+                    if (c.screens.size >= 12 && c.screens.none { it.address == address }) throw Fail("too_many")
+                    c.copy(screens = c.screens.filter { it.address != address } + screen)
+                }
+            }
+            "POST screen/delete" -> store.update { c -> c.copy(screens = c.screens.filter { it.address != form["address"] }) }
             "POST pin" -> store.update { c ->
                 val id = form["id"].orEmpty()
                 val rest = c.settings.pinned - id
