@@ -1,0 +1,16 @@
+# La TV abre rtsp://tv:VIDEO_CLAVE@SERVIDOR:8554/mosaico
+# Cada cámara también se puede ver sola en /cam1, /cam2, /cam3 y /cam4.
+api:
+  listen: "127.0.0.1:1984" # sin clave, por eso solo responde dentro del servidor
+rtsp:
+  listen: ":8554"
+  username: tv
+  password: ${VIDEO_CLAVE}
+webrtc:
+  listen: ""
+streams:
+  cam1: ${CAMARA_1}
+  cam2: ${CAMARA_2}
+  cam3: ${CAMARA_3}
+  cam4: ${CAMARA_4}
+  mosaico: "exec:python3 /config/mosaico.py {output}"

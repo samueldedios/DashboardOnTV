@@ -1,27 +1,23 @@
-# Home Assistant para DashboardOnTV
+# Servidor de DashboardOnTV
 
-Home Assistant vigila los equipos y la TV solo muestra lo que recibe. Esta guía lo instala en una máquina virtual de Proxmox y lo conecta con la app. Las direcciones son de ejemplo: cámbialas por las tuyas.
+Home Assistant vigila los equipos y la TV solo muestra lo que recibe. Un segundo contenedor une cuatro cámaras en un solo video. Las direcciones son de ejemplo: cámbialas por las tuyas.
 
-## 1. Crear la máquina virtual
+## 1. Iniciar Home Assistant
 
-Necesita 2 núcleos, 2 GB de RAM (4 GB si agregas cámaras o complementos) y 32 GB de disco. En la consola del nodo de Proxmox, con un número de máquina libre (`110`) y tu almacenamiento (`local-lvm`):
+Si ya tienes Home Assistant en Docker, no lo instales de nuevo: ejecuta solo las tres primeras líneas y usa su carpeta de configuración donde la guía dice `~/servidor/config`.
+
+Para empezar de cero necesitas una máquina virtual con Linux, [Docker Engine](https://docs.docker.com/engine/install/) y su complemento Compose. Para Home Assistant solo bastan 2 núcleos y 2 GB de RAM; con las cámaras, prevé 4 GB.
 
 ```shell
-VM=110; DISCO=local-lvm; V=18.4
-cd /var/tmp
-wget https://github.com/home-assistant/operating-system/releases/download/$V/haos_ova-$V.qcow2.xz
-unxz haos_ova-$V.qcow2.xz
-qm create $VM --name home-assistant --memory 2048 --cores 2 --cpu host --machine q35 --ostype l26 \
-  --bios ovmf --efidisk0 $DISCO:0,efitype=4m,pre-enrolled-keys=0 \
-  --scsihw virtio-scsi-single --net0 virtio,bridge=vmbr0 --agent enabled=1 --onboot 1
-qm set $VM --scsi0 $DISCO:0,import-from=/var/tmp/haos_ova-$V.qcow2,discard=on
-qm set $VM --boot order=scsi0
-qm start $VM
+git clone -b develop https://github.com/samueldedios/DashboardOnTV.git
+cp -r DashboardOnTV/homeassistant ~/servidor && cd ~/servidor
+cp ejemplo.env .env && chmod 600 .env
+docker compose up -d
 ```
 
-La versión vigente está en las [publicaciones de Home Assistant OS](https://github.com/home-assistant/operating-system/releases). Si la máquina termina en "UEFI Shell", desactiva Secure Boot en su BIOS.
+Reserva una dirección fija para la máquina en el DHCP del router. A los pocos minutos abre `http://DIRECCIÓN:8123` y crea tu usuario. Los archivos de Home Assistant quedan en `~/servidor/config`.
 
-Reserva una dirección fija para la máquina en el DHCP del router. A los pocos minutos abre `http://DIRECCIÓN:8123` y crea tu usuario. Usa la versión 2026.12.2 o posterior: las anteriores tienen una falla de seguridad crítica.
+Para actualizar, cambia la versión en `compose.yaml` y ejecuta `docker compose pull && docker compose up -d`. No uses una versión anterior a la 2026.12.2: tienen una falla de seguridad crítica.
 
 ## 2. Agregar los equipos
 
@@ -56,22 +52,29 @@ Usuario en la terminal del MikroTik:
 
 ## 3. Tráfico de Internet y NAS Asustor
 
-Ninguna integración ofrece estos datos; los agrega [dashboardontv.yaml](dashboardontv.yaml).
+Ninguna integración ofrece estos datos; los agrega `config/dashboardontv.yaml`.
 
 1. En el MikroTik (RouterOS 7.1 o posterior) activa el servicio `www-ssl` con un certificado. Si usas `www`, escribe las direcciones con `http://`, y la clave viajará sin cifrar.
 2. En el NAS activa SNMP v2c en Servicios > SNMP y elige una comunidad.
-3. Instala el complemento File editor. Copia `dashboardontv.yaml` a `/config`, y las líneas de [secrets.ejemplo.yaml](secrets.ejemplo.yaml) a `/config/secrets.yaml` con tus datos.
-4. En `configuration.yaml` agrega:
+3. Escribe tus datos en `secrets.yaml` y revisa que `ether1` sea el puerto de tu proveedor en `dashboardontv.yaml`:
 
-   ```yaml
-   homeassistant:
-     packages:
-       dashboardontv: !include dashboardontv.yaml
+   ```shell
+   cd ~/servidor/config
+   grep -v '^#' secrets.ejemplo.yaml | sudo tee -a secrets.yaml
+   sudo nano secrets.yaml
    ```
 
-5. En Herramientas para desarrolladores, verifica la configuración y reinicia.
+4. Agrega los sensores a la configuración, compruébala y reinicia:
 
-Si tu proveedor no entra por `ether1`, cámbialo en el archivo. Si no tienes un Asustor, borra las partes `sensor` y `template`. Si el NAS no muestra datos, comprueba qué responde:
+   ```shell
+   printf '\nhomeassistant:\n  packages:\n    dashboardontv: !include dashboardontv.yaml\n' | sudo tee -a configuration.yaml
+   docker exec homeassistant python -m homeassistant --script check_config -c /config
+   docker restart homeassistant
+   ```
+
+   Si `configuration.yaml` ya tenía una línea `homeassistant:`, pon `packages:` debajo de ella en lugar de repetirla.
+
+Si no tienes un Asustor, borra las partes `sensor` y `template`. Si el NAS no muestra datos, comprueba qué responde:
 
 ```shell
 snmpwalk -v2c -c COMUNIDAD DIRECCIÓN_DEL_NAS 1.3.6.1.4.1.44738
@@ -79,7 +82,24 @@ snmpwalk -v2c -c COMUNIDAD DIRECCIÓN_DEL_NAS 1.3.6.1.4.1.44738
 
 Para agregar una tarjeta propia, crea sensores con el nombre `Panel <tarjeta> <medida>`, por ejemplo "Panel UPS estado". Medidas: cpu, memoria, disco, temperatura, descarga, subida, latencia, activo y estado.
 
-## 4. Conectar la TV
+## 4. Cámaras
+
+La TV recibe un solo video con cuatro cuadros, así cualquier TV box puede con él. Cada cuadro acepta cualquier dirección RTSP: puedes mezclar canales del grabador y cámaras sueltas.
+
+1. Escribe en `.env` la clave del video, y la dirección y el nombre de cada cámara. Los formatos de Dahua e Imou están en el archivo. Crea en el grabador un usuario que solo pueda ver.
+2. Prueba cada dirección una vez en VLC antes de seguir. Si la clave es incorrecta, el servidor insistirá y el grabador puede bloquearlo por unos 30 minutos.
+3. Inicia el contenedor:
+
+   ```shell
+   cd ~/servidor
+   docker compose up -d camaras
+   ```
+
+4. Abre el resultado en VLC: `rtsp://tv:CLAVE@DIRECCIÓN:8554/mosaico`.
+
+Si una cámara se cae, su cuadro dice "Sin señal", las demás siguen y vuelve sola. El video se arma solo mientras alguien lo mira. No abras el puerto 8554 a Internet.
+
+## 5. Conectar la TV
 
 1. En **Ajustes > Personas > Usuarios** agrega un usuario `tv`, sin marcar Administrador y con "Sólo acceso local".
 2. Déjalo en solo lectura, para que nadie controle la casa con ese token. Home Assistant no lo ofrece en pantalla: con tu usuario administrador abierto, presiona F12 y pega en la consola del navegador:
