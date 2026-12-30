@@ -34,24 +34,27 @@ adb shell appops set $app REQUEST_INSTALL_PACKAGES allow
 adb shell cmd package set-home-activity --user 0 $app/.MainActivity
 # Sin teclado en pantalla: taparía los campos y aquí se escribe por adb.
 for ime in $(adb shell ime list -s | tr -d '\r'); do adb shell ime disable "$ime"; done
+# Como indica la guía: sin esto, el launcher del fabricante recupera el botón Inicio.
+adb shell settings put secure enabled_accessibility_services $app/$app.HomeKeyService
+adb shell settings put secure accessibility_enabled 1
 adb shell am start -W -n $app/.MainActivity
 [ "$(version)" = 101 ]
 
 # El asistente inicial. Mientras está abierto no debe instalarse nada.
 tap 'text="Next"'
 tap 'text="Later"'
-for field in 'User' 'Password' 'Repeat the password'; do
-  tap "content-desc=\"$field\""
+# Con el control se baja de un campo al siguiente y la pantalla se desplaza sola.
+tap 'content-desc="User"'
+for value in admin prueba1234 prueba1234; do
   sleep 1
-  if [ "$field" = User ]; then adb shell input text admin; else adb shell input text prueba1234; fi
-  sleep 1
+  adb shell input text "$value"
+  adb shell input keyevent KEYCODE_DPAD_DOWN
 done
 shot asistente
 tap 'text="Create"'
 tap 'text="Finish"'
 [ "$(version)" = 101 ]
-# Al volver al panel, la app busca versiones.
-adb shell input keyevent KEYCODE_HOME
+# Al terminar el asistente se abre el panel, y ahí avisa y actualiza.
 for i in 1 2 3 4 5 6; do shot "aviso-$i"; done
 
 pedido=no

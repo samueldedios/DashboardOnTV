@@ -421,6 +421,7 @@ class MainActivity : Activity() {
         typed.clear()
         step = 0
         go(Page.HOME)
+        Updater.get(this).shown(this)
     }
 
     private fun welcome(): View {
