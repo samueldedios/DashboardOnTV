@@ -8,12 +8,19 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
-enum class State { WAITING, OK, DOWN, ERROR }
+/** STOPPED es algo apagado a propósito, como una máquina virtual; STALE, el último dato antes de perder el servidor. */
+enum class State { WAITING, OK, DOWN, ERROR, STOPPED, STALE }
 
 /** Una medida: [label] es una clave que la pantalla traduce. */
 data class Metric(val label: String, val value: String)
 
-data class Reading(val state: State, val metrics: List<Metric> = emptyList(), val error: String? = null, val cert: String = "") {
+data class Reading(
+    val state: State, val metrics: List<Metric> = emptyList(), val error: String? = null, val cert: String = "",
+    /** Desde cuándo está así, en segundos; 0 si no se sabe. */
+    val since: Long = 0,
+    /** La última hora de cada medida, un valor por minuto. */
+    val trend: Map<String, List<Float>> = emptyMap(),
+) {
     companion object { val NONE = Reading(State.WAITING) }
 }
 
@@ -24,22 +31,27 @@ class Monitor(private val store: Store, private val client: Source, private val 
     private val busy = Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
     private var clock: ScheduledExecutorService? = null
     private var pool: ExecutorService? = null
-    private var syncDue = 0L
+    @Volatile private var syncDue = 0L
     @Volatile var changed: () -> Unit = {}
     /** Avisa cuando cambia la lista de equipos, no solo sus lecturas. */
     @Volatile var listChanged: () -> Unit = {}
-    /** Por qué Homepage no está dando datos; null si todo va bien. */
+    /** Por qué el servidor no está dando datos; null si todo va bien. */
     @Volatile var problem: String? = null
         private set
+    /** Cuándo respondió el servidor por última vez, en milisegundos; 0 si todavía no lo hizo. */
+    @Volatile var answered = 0L
+        private set
 
-    /** Homepage no responde y hay equipos para consultar directamente. */
-    val fallback get() = store.config.run { homepage.on && problem != null && devices.isNotEmpty() }
+    init { client.pushed = { id -> if (id == null) due.clear() else refresh(id) } }
 
-    fun devices(): List<DeviceConfig> = store.config.run { if (homepage.on && !fallback) homepage.devices else devices }
+    /** El servidor no responde y hay equipos para consultar directamente. */
+    val fallback get() = store.config.run { server.on && problem != null && devices.isNotEmpty() }
+
+    fun devices(): List<DeviceConfig> = store.config.run { if (server.on && !fallback) server.devices else devices }
 
     fun reading(id: String): Reading {
         val (measured, reading) = readings[id] ?: return Reading.NONE
-        val now = store.config.run { devices + homepage.devices }.find { it.id == id } ?: return Reading.NONE
+        val now = store.config.run { devices + server.devices }.find { it.id == id } ?: return Reading.NONE
         // Una lectura de otra dirección ya no vale.
         return if (now.address == measured.address && now.type == measured.type) reading else Reading.NONE
     }
@@ -56,46 +68,67 @@ class Monitor(private val store: Store, private val client: Source, private val 
         clock?.shutdownNow(); clock = null
         pool?.shutdownNow(); pool = null
         busy.clear()
+        client.close()
     }
+
+    /** Si el panel no está en pantalla, no deja una conexión abierta. */
+    @Synchronized fun rest() { if (clock == null) client.close() }
 
     fun refresh(id: String) { due.remove(id) }
 
-    fun refreshAll() { problem = null; due.clear() }
+    fun refreshAll() { problem = null; syncDue = 0; due.clear() }
 
-    /** Relee la lista de Homepage: cada diez minutos, o cada minuto mientras no responda. */
-    private fun sync(h: Homepage) {
+    /** Relee la lista del servidor: cada diez minutos, o cada minuto mientras no responda. */
+    private fun sync(h: Server) {
         val next = try {
             val (services, cert) = client.services(h)
-            store.update { c -> if (c.homepage.address != h.address) c else c.copy(homepage = c.homepage.copy(services = services, cert = cert)) }
+            store.update { c ->
+                val now = c.server(h.kind)
+                if (now.address != h.address || !now.on) c else c.with(now.copy(services = services, cert = cert))
+            }
+            answered = System.currentTimeMillis()
             null
-        } catch (e: Exception) { (e as? Fail)?.code ?: "not_homepage" }
-        report(next)
+        } catch (e: Exception) { (e as? Fail)?.code ?: if (h.kind == "ha") "not_ha" else "not_homepage" }
+        if (store.config.server.run { kind == h.kind && address == h.address }) report(next)
     }
 
     private fun report(next: String?) {
         if (problem == next) return
         problem = next
         due.clear()
-        syncDue = if (next == null) syncDue else System.nanoTime() / 1_000_000 + 60_000
+        syncDue = if (next == null) syncDue else System.nanoTime() / 1_000_000 + retry(next)
         listChanged()
     }
 
+    /** Un token rechazado no se arregla solo, y Home Assistant avisa al usuario en cada intento. */
+    private fun retry(problem: String) = if (problem == "ha_login") 600_000 else 60_000
+
     private fun read(d: DeviceConfig): Reading {
-        val h = store.config.homepage
+        val h = store.config.server
         val service = h.services.find { it.id == d.id } ?: return probe(d)
-        problem?.let { return Reading(State.ERROR, error = it) }
+        problem?.let { return lost(d.id, it) }
         val result = client.read(h, service)
-        if (result.error in HomepageClient.OWN_ERRORS) report(result.error)
+        if (result.error in Server.ERRORS) { report(result.error); return lost(d.id, result.error!!) }
+        answered = System.currentTimeMillis()
         return result
+    }
+
+    /** Sin servidor se conserva la última lectura, marcada como antigua. */
+    private fun lost(id: String, problem: String): Reading {
+        val old = reading(id)
+        return when (old.state) {
+            State.WAITING, State.ERROR -> Reading(State.ERROR, error = problem)
+            else -> old.copy(state = State.STALE)
+        }
     }
 
     private fun tick() {
         val pool = pool ?: return
         val now = System.nanoTime() / 1_000_000
-        val homepage = store.config.homepage
-        if (homepage.on && now >= syncDue && busy.add("homepage")) {
-            syncDue = now + if (problem == null) 600_000 else 60_000
-            runCatching { pool.execute { try { sync(homepage) } finally { busy.remove("homepage") } } }.onFailure { busy.remove("homepage") }
+        val server = store.config.server
+        if (server.on && now >= syncDue && busy.add("server")) {
+            syncDue = now + (problem?.let(::retry) ?: 600_000)
+            runCatching { pool.execute { try { sync(server) } finally { busy.remove("server") } } }.onFailure { busy.remove("server") }
         }
         for (d in devices()) {
             if (now < (due[d.id] ?: Long.MIN_VALUE) || !busy.add(d.id)) continue
@@ -120,7 +153,7 @@ class Monitor(private val store: Store, private val client: Source, private val 
 /** Equipos y lecturas inventados para ver el panel completo sin configurar nada. */
 object Demo {
     val devices = listOf(
-        device("adguard", "AdGuard Home", "adguard", "network"), device("internet", "Internet", "ping", "network"),
+        device("internet", "Internet", "internet", "network"), device("adguard", "AdGuard Home", "adguard", "network"),
         device("router1", "MikroTik Router", "mikrotik", "network"), device("router2", "MikroTik 02", "mikrotik", "network"),
         device("nas", "NAS", "port", "devices"), device("nvr", "NVR", "port", "devices"),
         device("camera", "Cámara", "port", "devices"), device("ftp", "FileZilla Server", "port", "devices"),
@@ -129,11 +162,14 @@ object Demo {
 
     private fun device(id: String, name: String, type: String, group: String) = DeviceConfig("demo-$id", name, type, "", group = group)
 
+    private fun hour(base: Float, swing: Float) = List(60) { base + swing * (Math.sin(it / 7.0) + Math.sin(it / 2.3) / 3 + it / 60.0).toFloat() }
+
     fun reading(id: String, seconds: Long): Reading {
         val wave = (seconds / 3 % 5).toInt()
         return when (id) {
             "demo-adguard" -> Reading(State.OK, listOf(Metric("queries", Probe.count(1_757_962 + seconds % 100_000)), Metric("blocked", Probe.count(81_910 + seconds % 100_000 / 20)), Metric("latency", "${26 + wave} ms")))
-            "demo-internet" -> Reading(State.OK, listOf(Metric("latency", "${11 + wave} ms")))
+            "demo-internet" -> Reading(State.OK, listOf(Metric("download", "${46 + wave} Mb/s"), Metric("upload", "${6 + wave / 2} Mb/s"), Metric("latency", "${11 + wave} ms")),
+                trend = mapOf("download" to hour(30f, 14f), "upload" to hour(6f, 2f)))
             "demo-router1" -> Reading(State.OK, listOf(Metric("uptime", "1d 8h"), Metric("cpu", "${6 + wave} %"), Metric("memory", "11 %"), Metric("leases", "11")))
             "demo-router2" -> Reading(State.OK, listOf(Metric("uptime", "1d 8h"), Metric("cpu", "${1 + wave / 2} %"), Metric("memory", "72 %"), Metric("leases", "4")))
             "demo-nvr", "demo-camera" -> Reading(State.DOWN)

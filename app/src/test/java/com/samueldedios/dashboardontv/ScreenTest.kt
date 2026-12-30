@@ -72,4 +72,22 @@ class ScreenTest {
         root.findViewWithTag<View>("first").performClick(); settle()
         root.findViewWithTag<View>("setup").performClick(); settle(); shot(activity, "configurar")
     }
+
+    /** Con HA_REAL=dirección y HA_TOKEN dibuja el inicio con los datos de un Home Assistant de verdad. */
+    @Test fun dibujaLosDatosDeHomeAssistant() {
+        val address = System.getenv("HA_REAL") ?: return
+        install("Netflix", "YouTube", "Plex")
+        val activity = Robolectric.buildActivity(MainActivity::class.java).setup().get()
+        // Android de prueba no trae el almacén de claves: no guarda la configuración.
+        Store::class.java.getDeclaredField("save").apply { isAccessible = true }.set(Panel.get(activity).store, { _: com.samueldedios.dashboardontv.Config -> })
+        Panel.get(activity).api.handle("POST homepage", mapOf("kind" to "ha", "address" to address, "pass" to System.getenv("HA_TOKEN").orEmpty()))
+        repeat(8) { settle() }
+        shot(activity, "home-assistant")
+        assertEquals(null, Panel.get(activity).monitor.problem)
+        // El servidor deja de responder: quedan los últimos datos en gris.
+        Monitor::class.java.getDeclaredMethod("report", String::class.java).apply { isAccessible = true }.invoke(Panel.get(activity).monitor, "ha_down")
+        repeat(4) { settle() }
+        shot(activity, "sin-servidor")
+        Panel.get(activity).store.update { com.samueldedios.dashboardontv.Config() }
+    }
 }

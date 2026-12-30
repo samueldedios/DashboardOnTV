@@ -15,7 +15,7 @@ import javax.crypto.spec.GCMParameterSpec
 class Panel private constructor(context: Context) {
     private val prefs = context.getSharedPreferences("panel", Context.MODE_PRIVATE)
     val store = Store(load()) { prefs.edit().putString("config", it.toJson(Vault::seal)).apply() }
-    private val client = HomepageClient()
+    private val client = Sources()
     val monitor = Monitor(store, client, Probe::run)
     val api = ConfigApi(store, monitor, client, Probe::run)
 

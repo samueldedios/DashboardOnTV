@@ -51,6 +51,7 @@ class MainActivity : Activity() {
     private var loading = 0
     private var moved = false
     private val cards = HashMap<String, (Reading) -> Unit>()
+    private var notice: TextView? = null
     private var memory: TextView? = null
     private var storage: TextView? = null
     private var address: TextView? = null
@@ -136,7 +137,7 @@ class MainActivity : Activity() {
         val focus = if (moved) root.findFocus()?.tag else null
         look = Look(this, panel.store.config.settings)
         cards.clear()
-        memory = null; storage = null; address = null; diagnostics = null
+        notice = null; memory = null; storage = null; address = null; diagnostics = null
         root.background = look.background()
         root.removeAllViews()
         root.addView(when (page) { Page.HOME -> home(); Page.APPS -> allApps(); Page.SETUP -> setup() }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -180,16 +181,10 @@ class MainActivity : Activity() {
             style(12f, look.dim, look.regular)
             setPadding(dp(12), 0, 0, 0)
         })
-        val notice = when {
-            demo() -> R.string.demo_data
-            panel.monitor.fallback -> R.string.homepage_fallback
-            panel.store.config.homepage.on && panel.monitor.problem != null -> R.string.homepage_problem
-            else -> 0
+        notice = text(12f, look.warn, "", look.bold).also {
+            it.setPadding(dp(10), dp(4), dp(10), dp(4))
+            addView(it, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
         }
-        if (notice != 0) addView(text(12f, look.warn, getString(notice), look.bold).apply {
-            background = shape(0, look.warn, 1)
-            setPadding(dp(10), dp(4), dp(10), dp(4))
-        }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
         addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
         memory = text(11f, look.dim).also { addView(it) }
         storage = text(11f, look.dim).also { it.setPadding(dp(14), 0, dp(14), 0); addView(it) }
@@ -235,10 +230,12 @@ class MainActivity : Activity() {
     }
 
     private fun grid(devices: List<DeviceConfig>) = column().apply {
-        devices.chunked(2).forEachIndexed { i, pair ->
+        // Internet ocupa toda la fila para mostrar su gráfico; lo demás va de a dos.
+        val (wide, rest) = devices.partition { it.type == "internet" }
+        (wide.map(::listOf) + rest.chunked(2)).forEachIndexed { i, pair ->
             addView(line().apply {
                 pair.forEachIndexed { j, d -> addView(card(d), LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { if (j > 0) marginStart = dp(8) }) }
-                if (pair.size == 1) addView(View(context), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = dp(8) })
+                if (pair.size == 1 && pair[0].type != "internet") addView(View(context), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = dp(8) })
             }, height(88, 8, i))
         }
     }
@@ -255,6 +252,7 @@ class MainActivity : Activity() {
         setPadding(dp(13), dp(9), dp(13), dp(9))
         button("dev:" + d.id) { panel.monitor.refresh(d.id) }
         val dot = View(context)
+        val chart = Chart(context, look, getString(R.string.hour_ago), getString(R.string.now))
         addView(line().apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(icon(deviceIcon(d), look.dim), LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(9) })
@@ -267,9 +265,19 @@ class MainActivity : Activity() {
         addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
         val values = line()
         addView(values)
+        if (d.type == "internet") {
+            // Las medidas quedan a la izquierda y el gráfico, a la derecha.
+            val left = column()
+            while (childCount > 0) { val v = getChildAt(0); val p = v.layoutParams; removeViewAt(0); left.addView(v, p) }
+            orientation = LinearLayout.HORIZONTAL
+            addView(left, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+            addView(chart, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginStart = dp(20) })
+        }
         cards[d.id] = { r ->
             dot.background = circle(color(r.state))
-            val items = if (r.state == State.OK) r.metrics.map { it.value to getString(metricName(it.label)) } else listOf(stateText(r) to "")
+            chart.show(r.trend["download"].orEmpty(), r.trend["upload"].orEmpty(), r.state == State.STALE)
+            val measured = r.metrics.isNotEmpty() && (r.state == State.OK || r.state == State.STALE)
+            val items = if (measured) r.metrics.map { it.value to getString(metricName(it.label)) } else listOf(stateText(r) to "")
             // Reutiliza los textos si la forma no cambió: evita rehacer la pantalla en cada lectura.
             if (values.childCount != items.size) {
                 values.removeAllViews()
@@ -280,7 +288,11 @@ class MainActivity : Activity() {
             items.forEachIndexed { i, (value, label) ->
                 val cell = values.getChildAt(i) as ViewGroup
                 (cell.getChildAt(0) as TextView).run { text = value; setTextColor(if (r.state == State.OK) look.ink else color(r.state)) }
-                (cell.getChildAt(1) as TextView).text = label
+                (cell.getChildAt(1) as TextView).run {
+                    text = label
+                    // El color del texto dice qué línea del gráfico es.
+                    if (d.type == "internet") setTextColor(when (r.metrics.getOrNull(i)?.label.takeIf { r.state == State.OK }) { "download" -> look.ok; "upload" -> look.up; else -> look.dim })
+                }
             }
         }
     }
@@ -297,9 +309,19 @@ class MainActivity : Activity() {
         addView(dot, LinearLayout.LayoutParams(dp(8), dp(8)))
         cards[d.id] = { r ->
             dot.background = circle(color(r.state))
-            status.text = r.metrics.find { r.state == State.OK && it.label == "download" }?.let { "↓ ${it.value}" } ?: stateText(r)
+            status.text = summary(d, r) ?: stateText(r)
             status.setTextColor(if (r.state == State.OK) look.dim else color(r.state))
         }
+    }
+
+    /** Lo que cabe de un equipo en una fila. */
+    private fun summary(d: DeviceConfig, r: Reading): String? {
+        if (r.state != State.OK && r.state != State.STALE) return null
+        fun value(label: String) = r.metrics.find { it.label == label }?.value
+        value("download")?.let { return "↓ $it" }
+        value("containers")?.let { return getString(R.string.containers_up, it) }
+        val parts = listOf("cpu" to R.string.metric_cpu, if (d.type == "nas") "disk" to R.string.metric_disk else "memory" to R.string.metric_ram)
+        return parts.mapNotNull { (label, name) -> value(label)?.let { getString(name) + " " + it } }.joinToString("  ").ifEmpty { null }
     }
 
     private fun allApps() = page(R.string.apps) {
@@ -343,7 +365,28 @@ class MainActivity : Activity() {
 
     private fun refreshCards() {
         val seconds = SystemClock.elapsedRealtime() / 1000
-        cards.forEach { (id, show) -> show(if (demo()) Demo.reading(id, seconds) else panel.monitor.reading(id)) }
+        val readings = cards.mapValues { (id, _) -> if (demo()) Demo.reading(id, seconds) else panel.monitor.reading(id) }
+        cards.forEach { (id, show) -> show(readings.getValue(id)) }
+        refreshNotice(readings.values.count { it.state == State.DOWN })
+    }
+
+    private fun refreshNotice(down: Int) {
+        val notice = notice ?: return
+        val server = panel.store.config.server
+        val name = getString(if (server.kind == "ha") R.string.home_assistant else R.string.homepage)
+        val (message, color) = when {
+            demo() -> getString(R.string.demo_data) to look.warn
+            panel.monitor.fallback -> getString(R.string.server_fallback, name) to look.warn
+            server.on && panel.monitor.problem != null -> (if (panel.monitor.answered == 0L) getString(R.string.server_problem, name)
+                else getString(R.string.server_stale, name, DateFormat.getTimeFormat(this).format(panel.monitor.answered))) to look.warn
+            down > 0 -> resources.getQuantityString(R.plurals.devices_down, down, down) to look.bad
+            else -> "" to 0
+        }
+        notice.visibility = if (message.isEmpty()) View.GONE else View.VISIBLE
+        if (notice.text.toString() == message) return
+        notice.text = message
+        notice.setTextColor(color)
+        notice.background = shape(0, color, 1)
     }
 
     private fun refreshHeader() {
@@ -367,39 +410,46 @@ class MainActivity : Activity() {
         ).joinToString("\n")
     }
 
-    private fun color(state: State) = when (state) { State.OK -> look.ok; State.WAITING -> look.off; else -> look.bad }
+    private fun color(state: State) = when (state) { State.OK -> look.ok; State.WAITING, State.STOPPED, State.STALE -> look.off; else -> look.bad }
 
     private fun stateText(r: Reading) = getString(when {
         r.state == State.OK -> R.string.state_ok
         r.state == State.DOWN -> R.string.state_down
+        r.state == State.STOPPED -> R.string.state_stopped
         r.state == State.WAITING -> R.string.state_waiting
         r.error == "bad_login" -> R.string.error_bad_login
-        r.error in HomepageClient.OWN_ERRORS || r.error == "not_homepage" -> R.string.state_no_data
+        r.state == State.STALE || r.error in Server.ERRORS || r.error == "missing" -> R.string.state_no_data
         r.error == "cert_changed" -> R.string.error_cert_changed
         else -> R.string.error_other
-    })
+    }) + if (r.state == State.DOWN && r.since > 0) ", " + HomeAssistantClient.duration(maxOf(60, System.currentTimeMillis() / 1000 - r.since)) else ""
 
     private fun metricName(key: String) = when (key) {
         "queries" -> R.string.metric_queries; "blocked" -> R.string.metric_blocked; "uptime" -> R.string.metric_uptime
         "cpu" -> R.string.metric_cpu; "memory" -> R.string.metric_memory; "leases" -> R.string.metric_leases
         "torrents" -> R.string.metric_torrents; "download" -> R.string.metric_download; "upload" -> R.string.metric_upload
+        "disk" -> R.string.metric_disk; "temperature" -> R.string.metric_temperature; "containers" -> R.string.metric_containers
         else -> R.string.metric_latency
     }
 
     private fun typeName(type: String) = when (type) {
         "mikrotik" -> R.string.type_mikrotik; "adguard" -> R.string.type_adguard; "qbittorrent" -> R.string.type_qbittorrent
-        "ping" -> R.string.type_ping; "service" -> R.string.type_service; else -> R.string.type_port
+        "ping" -> R.string.type_ping; "service", "other" -> R.string.type_service
+        "internet" -> R.string.type_internet; "router" -> R.string.type_router; "node" -> R.string.type_node; "nas" -> R.string.type_nas
+        "vm" -> R.string.type_vm; "container", "docker" -> R.string.type_container; "camera" -> R.string.type_camera; "storage" -> R.string.metric_disk; else -> R.string.type_port
     }
 
     /** Los equipos vigilados por puerto se distinguen por su nombre. */
     private fun deviceIcon(d: DeviceConfig) = when (d.type) {
-        "mikrotik" -> R.drawable.ic_router
+        "mikrotik", "router" -> R.drawable.ic_router
         "adguard" -> R.drawable.ic_shield
         "qbittorrent" -> R.drawable.ic_download
-        "ping" -> R.drawable.ic_globe
+        "internet" -> R.drawable.ic_globe
+        "container", "docker" -> R.drawable.ic_box
+        "camera" -> R.drawable.ic_camera
         else -> when {
             Regex("c[aá]m|nvr|dvr|dahua|hikvision", RegexOption.IGNORE_CASE).containsMatchIn(d.name) -> R.drawable.ic_camera
             Regex("ftp|filezilla", RegexOption.IGNORE_CASE).containsMatchIn(d.name) -> R.drawable.ic_folder
+            d.type == "ping" -> R.drawable.ic_globe
             d.name.contains("docker", true) -> R.drawable.ic_box
             else -> R.drawable.ic_server
         }

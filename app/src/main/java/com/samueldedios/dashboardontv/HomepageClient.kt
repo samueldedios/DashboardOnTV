@@ -10,8 +10,22 @@ import org.json.JSONObject
 
 /** Un servidor que ya tiene los datos. La pantalla y la web solo conocen esto, así que puede cambiarse por otro. */
 interface Source {
-    fun services(h: Homepage): Pair<List<Service>, String>
-    fun read(h: Homepage, s: Service): Reading
+    fun services(h: Server): Pair<List<Service>, String>
+    fun read(h: Server, s: Service): Reading
+    /** Avisa que llegó un dato nuevo de un servicio; null si cambió todo. Solo lo usan los servidores que avisan. */
+    var pushed: (String?) -> Unit
+    /** Suelta la conexión mientras el panel no está en pantalla. */
+    fun close()
+}
+
+/** Deriva cada pedido al servidor que eligió el usuario. */
+class Sources(private val homepage: Source = HomepageClient(), private val ha: Source = HomeAssistantClient()) : Source {
+    private fun of(h: Server) = if (h.kind == "ha") ha else homepage
+    override fun services(h: Server) = of(h).services(h)
+    override fun read(h: Server, s: Service) = of(h).read(h, s)
+    override var pushed: (String?) -> Unit = {}
+        set(value) { field = value; homepage.pushed = value; ha.pushed = value }
+    override fun close() { homepage.close(); ha.close() }
 }
 
 /**
@@ -19,13 +33,14 @@ interface Source {
  * Así la TV hace pocas peticiones pequeñas a un solo servidor.
  */
 class HomepageClient : Source {
+    override var pushed: (String?) -> Unit = {}
     private var trust = Probe.Trust("")
     private var trustOwner = ""
     @Volatile private var cookie = ""
     private var cookieOwner = ""
 
     /** Los servicios configurados y la huella del certificado, si es propio. */
-    override fun services(h: Homepage): Pair<List<Service>, String> {
+    override fun services(h: Server): Pair<List<Service>, String> {
         val (code, body) = try { get(h, "/api/services") } catch (e: Fail) { throw if (e.code == "down") Fail("homepage_down") else e }
         if (code != 200) throw Fail("not_homepage")
         val found = mutableListOf<Service>()
@@ -41,6 +56,8 @@ class HomepageClient : Source {
         return found.distinctBy { it.id }.take(60) to trustFor(h).accepted.ifEmpty { h.cert }
     }
 
+    override fun close() = Unit
+
     private fun service(group: String, s: JSONObject): Service {
         val list = s.optJSONArray("widgets") ?: JSONArray()
         val widgets = List(list.length()) { list.getJSONObject(it) }
@@ -53,11 +70,11 @@ class HomepageClient : Source {
 
     private fun JSONObject.text(key: String) = if (isNull(key)) "" else optString(key)
 
-    override fun read(h: Homepage, s: Service): Reading = try {
+    override fun read(h: Server, s: Service): Reading = try {
         when {
             s.type == "mikrotik" -> {
                 val system = widget(h, s, "system")
-                val leases = try { widget(h, s, "leases") } catch (e: Fail) { if (e.code in OWN_ERRORS) throw e else null }
+                val leases = try { widget(h, s, "leases") } catch (e: Fail) { if (e.code in Server.ERRORS) throw e else null }
                 Reading(State.OK, Probe.mikrotikMetrics(system, leases))
             }
             s.type == "adguard" -> Reading(State.OK, Probe.adguardMetrics(widget(h, s, "stats")))
@@ -84,7 +101,7 @@ class HomepageClient : Source {
 
     private fun latency(ms: Double) = Reading(State.OK, listOf(Metric("latency", "${Math.round(ms)} ms")))
 
-    private fun widget(h: Homepage, s: Service, endpoint: String): String {
+    private fun widget(h: Server, s: Service, endpoint: String): String {
         val (code, body) = get(h, "/api/services/proxy?" + query("group" to s.group, "service" to s.name, "index" to s.index.toString(), "endpoint" to endpoint))
         return when {
             code == 200 -> body
@@ -95,7 +112,7 @@ class HomepageClient : Source {
         }
     }
 
-    private fun container(h: Homepage, s: Service): Reading {
+    private fun container(h: Server, s: Service): Reading {
         var (code, body) = get(h, "/api/docker/statuses?" + query("server" to s.server))
         val status = if (code == 404) {
             // Homepage 1.x tiene una ruta por contenedor.
@@ -116,7 +133,7 @@ class HomepageClient : Source {
         return try { Probe.port("$host:$port") } catch (e: IOException) { Reading(State.DOWN) }
     }
 
-    private fun get(h: Homepage, path: String): Pair<Int, String> {
+    private fun get(h: Server, path: String): Pair<Int, String> {
         var answer = call(h, path)
         if (needsLogin(answer) && h.pass.isNotEmpty()) {
             login(h)
@@ -132,7 +149,7 @@ class HomepageClient : Source {
         answer.first in 300..399 || answer.first == 401 && "\"error\":\"Unauthorized\"" in answer.second
 
     /** Entra con la contraseña de Homepage 2.x. El acceso con OIDC no admite aplicaciones. */
-    @Synchronized private fun login(h: Homepage) {
+    @Synchronized private fun login(h: Server) {
         cookie = ""
         val (_, page) = call(h, "/api/auth/csrf", keepCookies = true)
         val csrf = try { JSONObject(page).getString("csrfToken") } catch (e: JSONException) { throw Fail("homepage_login") }
@@ -140,7 +157,7 @@ class HomepageClient : Source {
         if (code != 200) { cookie = ""; throw Fail("homepage_login") }
     }
 
-    private fun call(h: Homepage, path: String, form: String? = null, keepCookies: Boolean = false): Pair<Int, String> {
+    private fun call(h: Server, path: String, form: String? = null, keepCookies: Boolean = false): Pair<Int, String> {
         if (cookieOwner != h.address) { cookieOwner = h.address; cookie = "" }
         return try {
             Probe.exchange(h.address, path, trustFor(h), cookie = cookie, form = form, reuse = true) { c ->
@@ -153,7 +170,7 @@ class HomepageClient : Source {
         }
     }
 
-    @Synchronized private fun trustFor(h: Homepage): Probe.Trust {
+    @Synchronized private fun trustFor(h: Server): Probe.Trust {
         if (trust.expected != h.cert || trustOwner != h.address) { trust = Probe.Trust(h.cert); trustOwner = h.address }
         return trust
     }
@@ -164,8 +181,6 @@ class HomepageClient : Source {
     companion object {
         /** Widgets de Homepage cuyas medidas sabemos leer. */
         val ENDPOINTS = setOf("mikrotik", "adguard", "qbittorrent")
-        /** Fallas del propio Homepage, no de un equipo. */
-        val OWN_ERRORS = setOf("homepage_down", "homepage_login", "homepage_host", "homepage_cert")
         private val UNREACHABLE = Regex("ECONN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ENOTFOUND|EAI_AGAIN|UND_ERR_CONNECT")
     }
 }

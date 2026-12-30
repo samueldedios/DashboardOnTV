@@ -54,8 +54,30 @@
     <string name="metric_download">Download</string>
     <string name="metric_upload">Upload</string>
     <string name="type_qbittorrent">Downloads</string>
-    <string name="homepage_fallback">Homepage is down: asking devices directly</string>
-    <string name="homepage_problem">Homepage is not sending data</string>
     <string name="state_no_data">No data</string>
     <string name="type_service">Service</string>
+    <string name="home_assistant">Home Assistant</string>
+    <string name="homepage">Homepage</string>
+    <string name="server_fallback">%1$s is not responding: asking devices directly</string>
+    <string name="server_problem">%1$s is not sending data</string>
+    <string name="server_stale">%1$s is not responding. Data from %2$s</string>
+    <string name="state_stopped">Stopped</string>
+    <string name="metric_disk">Disk</string>
+    <string name="metric_temperature">Temperature</string>
+    <string name="metric_containers">Containers</string>
+    <string name="metric_ram">RAM</string>
+    <string name="containers_up">%1$s running</string>
+    <string name="hour_ago">1 h ago</string>
+    <string name="now">Now</string>
+    <string name="type_internet">Last hour</string>
+    <string name="type_router">Router</string>
+    <string name="type_node">Server</string>
+    <string name="type_nas">Network storage</string>
+    <string name="type_vm">Virtual machine</string>
+    <string name="type_container">Containers</string>
+    <string name="type_camera">Camera</string>
+    <plurals name="devices_down">
+        <item quantity="one">%1$d device not responding</item>
+        <item quantity="other">%1$d devices not responding</item>
+    </plurals>
 </resources>

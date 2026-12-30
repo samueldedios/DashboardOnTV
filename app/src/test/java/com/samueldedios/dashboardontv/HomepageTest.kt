@@ -111,7 +111,7 @@ class HomepageTest {
 
     @Test fun abreLaConfiguracionAnterior() {
         val old = org.json.JSONObject(Config().toJson { it }).apply { remove("homepage") }.toString()
-        assertEquals(Homepage(), Config.parse(old) { it }.homepage)
+        assertEquals(Server(), Config.parse(old) { it }.homepage)
         assertNull(monitor.problem)
     }
 

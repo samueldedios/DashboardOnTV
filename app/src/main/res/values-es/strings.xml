@@ -53,8 +53,31 @@
     <string name="metric_download">Descarga</string>
     <string name="metric_upload">Subida</string>
     <string name="type_qbittorrent">Descargas</string>
-    <string name="homepage_fallback">Homepage no responde: consulta directa</string>
-    <string name="homepage_problem">Homepage no entrega datos</string>
     <string name="state_no_data">Sin datos</string>
     <string name="type_service">Servicio</string>
+    <string name="home_assistant">Home Assistant</string>
+    <string name="homepage">Homepage</string>
+    <string name="server_fallback">%1$s no responde: consulta directa</string>
+    <string name="server_problem">%1$s no entrega datos</string>
+    <string name="server_stale">%1$s no responde. Datos de las %2$s</string>
+    <string name="state_stopped">Detenido</string>
+    <string name="metric_disk">Disco</string>
+    <string name="metric_temperature">Temperatura</string>
+    <string name="metric_containers">Contenedores</string>
+    <string name="metric_ram">RAM</string>
+    <string name="containers_up">%1$s activos</string>
+    <string name="hour_ago">Hace 1 h</string>
+    <string name="now">Ahora</string>
+    <string name="type_internet">Última hora</string>
+    <string name="type_router">Router</string>
+    <string name="type_node">Servidor</string>
+    <string name="type_nas">Almacenamiento en red</string>
+    <string name="type_vm">Máquina virtual</string>
+    <string name="type_container">Contenedores</string>
+    <string name="type_camera">Cámara</string>
+    <plurals name="devices_down">
+        <item quantity="one">%1$d equipo sin respuesta</item>
+        <item quantity="many">%1$d equipos sin respuesta</item>
+        <item quantity="other">%1$d equipos sin respuesta</item>
+    </plurals>
 </resources>

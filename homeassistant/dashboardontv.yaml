@@ -1,0 +1,139 @@
+# Sensores para DashboardOnTV que ninguna integración de Home Assistant ofrece:
+# el tráfico de Internet que mide el MikroTik y el estado de un NAS Asustor por SNMP.
+#
+# 1. Copia este archivo en la carpeta /config de Home Assistant.
+# 2. En configuration.yaml agrega:
+#      homeassistant:
+#        packages:
+#          dashboardontv: !include dashboardontv.yaml
+# 3. En secrets.yaml agrega los datos de tu red (ver secrets.ejemplo.yaml).
+# 4. Verifica la configuración en Herramientas para desarrolladores y reinicia.
+#
+# La app arma una tarjeta con todos los sensores llamados "Panel <tarjeta> <medida>".
+# Medidas: cpu, memoria, disco, temperatura, descarga, subida, latencia, activo, estado.
+
+rest:
+  # Tráfico del puerto que va a Internet. Cambia ether1 si tu proveedor entra por otro.
+  - resource: !secret mikrotik_trafico
+    method: POST
+    payload: '{"interface": "ether1", "once": ""}'
+    headers:
+      Content-Type: application/json
+    authentication: basic
+    username: !secret mikrotik_usuario
+    password: !secret mikrotik_clave
+    verify_ssl: false
+    scan_interval: 10
+    sensor:
+      - name: Panel Internet descarga
+        unique_id: dashboardontv_internet_descarga
+        value_template: "{{ (value_json[0]['rx-bits-per-second'] | float / 1000000) | round(2) }}"
+        unit_of_measurement: Mbit/s
+        device_class: data_rate
+        state_class: measurement
+      - name: Panel Internet subida
+        unique_id: dashboardontv_internet_subida
+        value_template: "{{ (value_json[0]['tx-bits-per-second'] | float / 1000000) | round(2) }}"
+        unit_of_measurement: Mbit/s
+        device_class: data_rate
+        state_class: measurement
+
+  # El MikroTik mide la latencia hacia Internet. Responde, por ejemplo, "11ms863us".
+  - resource: !secret mikrotik_ping
+    method: POST
+    payload: '{"address": "1.1.1.1", "count": "3"}'
+    headers:
+      Content-Type: application/json
+    authentication: basic
+    username: !secret mikrotik_usuario
+    password: !secret mikrotik_clave
+    verify_ssl: false
+    scan_interval: 60
+    sensor:
+      - name: Panel Internet latencia
+        unique_id: dashboardontv_internet_latencia
+        availability: "{{ value_json is sequence and value_json | length > 0 and 'avg-rtt' in value_json[-1] }}"
+        value_template: >-
+          {% set t = value_json[-1]['avg-rtt'] %}
+          {{ (t | regex_findall('(\d+)ms') | map('int') | sum + t | regex_findall('(\d+)us') | map('int') | sum / 1000) | round(1) }}
+        unit_of_measurement: ms
+        state_class: measurement
+
+# Asustor: activa SNMP v2c en ADM (Servicios > SNMP).
+# accept_errors hace que un NAS apagado se vea sin respuesta y no con su último dato.
+sensor:
+  - <<: &asustor
+      platform: snmp
+      host: !secret asustor_ip
+      community: !secret asustor_comunidad
+      version: "2c"
+      accept_errors: true
+      scan_interval: 60
+    name: Asustor CPU 1
+    unique_id: dashboardontv_asustor_cpu1
+    baseoid: 1.3.6.1.4.1.44738.2.3.1.2.1
+  - <<: *asustor
+    name: Asustor CPU 2
+    unique_id: dashboardontv_asustor_cpu2
+    baseoid: 1.3.6.1.4.1.44738.2.3.1.2.2
+  - <<: *asustor
+    name: Asustor CPU 3
+    unique_id: dashboardontv_asustor_cpu3
+    baseoid: 1.3.6.1.4.1.44738.2.3.1.2.3
+  - <<: *asustor
+    name: Asustor CPU 4
+    unique_id: dashboardontv_asustor_cpu4
+    baseoid: 1.3.6.1.4.1.44738.2.3.1.2.4
+  - <<: *asustor
+    name: Asustor temperatura CPU
+    unique_id: dashboardontv_asustor_temperatura
+    baseoid: 1.3.6.1.4.1.44738.2.5.0
+  - <<: *asustor
+    name: Asustor memoria libre
+    unique_id: dashboardontv_asustor_memoria_libre
+    baseoid: 1.3.6.1.4.1.44738.2.9.0
+  - <<: *asustor
+    name: Asustor volumen total
+    unique_id: dashboardontv_asustor_volumen_total
+    baseoid: 1.3.6.1.4.1.44738.5.1.1.6.1
+  - <<: *asustor
+    name: Asustor volumen libre
+    unique_id: dashboardontv_asustor_volumen_libre
+    baseoid: 1.3.6.1.4.1.44738.5.1.1.7.1
+
+template:
+  - sensor:
+      - name: Panel NAS Asustor CPU
+        unique_id: dashboardontv_nas_cpu
+        unit_of_measurement: "%"
+        state_class: measurement
+        # Un NAS de dos núcleos no responde por los otros dos: se promedian los que existen.
+        availability: "{{ states('sensor.asustor_cpu_1') | is_number }}"
+        state: >-
+          {{ ['sensor.asustor_cpu_1', 'sensor.asustor_cpu_2', 'sensor.asustor_cpu_3', 'sensor.asustor_cpu_4']
+             | map('states') | select('is_number') | map('float') | average | round(0) }}
+      - name: Panel NAS Asustor memoria
+        unique_id: dashboardontv_nas_memoria
+        unit_of_measurement: "%"
+        state_class: measurement
+        availability: "{{ states('sensor.asustor_memoria_libre') | is_number }}"
+        state: "{{ 100 - states('sensor.asustor_memoria_libre') | float }}"
+      - name: Panel NAS Asustor disco
+        unique_id: dashboardontv_nas_disco
+        unit_of_measurement: "%"
+        state_class: measurement
+        # ADM entrega el tamaño en GB, a veces con la unidad escrita.
+        availability: >-
+          {{ states('sensor.asustor_volumen_libre') | regex_search('[0-9]')
+             and states('sensor.asustor_volumen_total') | regex_findall('[0-9.]+') | first | default(0) | float(0) > 0 }}
+        state: >-
+          {% set libre = states('sensor.asustor_volumen_libre') | regex_findall('[0-9.]+') | first | float %}
+          {% set total = states('sensor.asustor_volumen_total') | regex_findall('[0-9.]+') | first | float %}
+          {{ (100 - 100 * libre / total) | round(0) }}
+      - name: Panel NAS Asustor temperatura
+        unique_id: dashboardontv_nas_temperatura
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        availability: "{{ states('sensor.asustor_temperatura_cpu') | is_number }}"
+        state: "{{ states('sensor.asustor_temperatura_cpu') }}"

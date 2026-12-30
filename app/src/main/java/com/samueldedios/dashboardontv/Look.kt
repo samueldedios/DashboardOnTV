@@ -24,6 +24,7 @@ class Look(context: Context, val settings: Settings) {
     val bad = if (dark) 0xFFFF6B81.toInt() else 0xFFB3203A.toInt()
     val off = if (dark) 0xFF8B93A1.toInt() else 0xFF667080.toInt()
     val warn = if (dark) 0xFFFBBF24.toInt() else 0xFF8A5A00.toInt()
+    val up = if (dark) 0xFF60A5FA.toInt() else 0xFF1D5FBF.toInt()
     val scale = when (settings.size) { "small" -> 0.9f; "large" -> 1.15f; else -> 1f }
 
     val regular = face(context, 400)
