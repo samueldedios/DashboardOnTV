@@ -15,6 +15,7 @@ import java.text.NumberFormat
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 import org.json.JSONArray
@@ -33,40 +34,50 @@ object Probe {
     } catch (e: Fail) {
         Reading(State.ERROR, error = e.code)
     } catch (e: IOException) {
-        // La causa distingue un certificado cambiado de un equipo apagado.
-        val fail = generateSequence<Throwable>(e) { it.cause }.take(8).any { it is ChangedCertificate }
-        if (fail) Reading(State.ERROR, error = "cert_changed") else Reading(State.DOWN)
+        if (certChanged(e)) Reading(State.ERROR, error = "cert_changed") else Reading(State.DOWN)
     } catch (e: org.json.JSONException) {
         Reading(State.ERROR, error = "bad_answer")
     }
+
+    /** La causa distingue un certificado cambiado de un equipo apagado. */
+    fun certChanged(e: IOException) = generateSequence<Throwable>(e) { it.cause }.take(8).any { it is ChangedCertificate }
 
     fun count(value: Long): String = NumberFormat.getIntegerInstance().format(value)
 
     private fun mikrotik(d: DeviceConfig): Reading {
         val trust = Trust(d.cert)
-        val r = JSONObject(get(d, "/rest/system/resource", trust))
+        val system = get(d, "/rest/system/resource", trust)
+        // Un router sin servidor DHCP, o un usuario sin ese permiso, igual muestra lo demás.
+        val leases = try { get(d, "/rest/ip/dhcp-server/lease?.proplist=address", trust) } catch (e: IOException) { null }
+        return Reading(State.OK, mikrotikMetrics(system, leases), cert = trust.accepted)
+    }
+
+    fun mikrotikMetrics(system: String, leases: String?): List<Metric> {
+        val r = JSONObject(system)
         // RouterOS entrega los números como texto.
         val total = r.getString("total-memory").toLong()
         val used = if (total > 0) 100 - r.getString("free-memory").toLong() * 100 / total else 0
-        val metrics = mutableListOf(
+        val count = leases?.let { try { JSONArray(it).length() } catch (e: org.json.JSONException) { null } }
+        return listOfNotNull(
             Metric("uptime", uptime(r.getString("uptime"))),
             Metric("cpu", r.getString("cpu-load") + " %"),
             Metric("memory", "$used %"),
+            count?.let { Metric("leases", it.toString()) },
         )
-        // Un router sin servidor DHCP, o un usuario sin ese permiso, igual muestra lo demás.
-        try { metrics += Metric("leases", JSONArray(get(d, "/rest/ip/dhcp-server/lease?.proplist=address", trust)).length().toString()) }
-        catch (e: IOException) {} catch (e: org.json.JSONException) {}
-        return Reading(State.OK, metrics, cert = trust.accepted)
     }
 
     private fun adguard(d: DeviceConfig): Reading {
         val trust = Trust(d.cert)
-        val r = JSONObject(get(d, "/control/stats", trust))
-        return Reading(State.OK, listOf(
+        return Reading(State.OK, adguardMetrics(get(d, "/control/stats", trust)), cert = trust.accepted)
+    }
+
+    fun adguardMetrics(stats: String): List<Metric> {
+        val r = JSONObject(stats)
+        return listOf(
             Metric("queries", count(r.getLong("num_dns_queries"))),
             Metric("blocked", count(r.getLong("num_blocked_filtering"))),
             Metric("latency", "${Math.round(r.getDouble("avg_processing_time") * 1000)} ms"),
-        ), cert = trust.accepted)
+        )
     }
 
     private fun qbittorrent(d: DeviceConfig): Reading {
@@ -75,17 +86,17 @@ object Probe {
         if (d.user.isNotEmpty()) {
             val form = "username=" + URLEncoder.encode(d.user, "UTF-8") + "&password=" + URLEncoder.encode(d.pass, "UTF-8")
             request(d.copy(user = ""), "/api/v2/auth/login", trust, form = form) { c ->
-                cookie = c.headerFields.entries.filter { it.key.equals("Set-Cookie", true) }.flatMap { it.value }.joinToString("; ") { it.substringBefore(';') }
+                cookie = cookies(c)
             }
             if (cookie.isEmpty()) throw Fail("bad_login")
         }
-        val list = JSONArray(request(d.copy(user = ""), "/api/v2/torrents/info", trust, cookie))
-        val torrents = List(list.length()) { list.getJSONObject(it) }
-        return Reading(State.OK, listOf(
-            Metric("torrents", torrents.size.toString()),
-            Metric("download", speed(torrents.sumOf { it.getLong("dlspeed") })),
-            Metric("upload", speed(torrents.sumOf { it.getLong("upspeed") })),
-        ), cert = trust.accepted)
+        return Reading(State.OK, torrentMetrics(request(d.copy(user = ""), "/api/v2/torrents/info", trust, cookie)), cert = trust.accepted)
+    }
+
+    fun torrentMetrics(torrents: String): List<Metric> {
+        val list = JSONArray(torrents)
+        fun sum(key: String) = (0 until list.length()).sumOf { list.getJSONObject(it).getLong(key) }
+        return listOf(Metric("torrents", list.length().toString()), Metric("download", speed(sum("dlspeed"))), Metric("upload", speed(sum("upspeed"))))
     }
 
     fun speed(bytes: Long) = if (bytes < 1_000_000) "${bytes / 1000} kB/s" else "${bytes / 1_000_000} MB/s"
@@ -97,7 +108,7 @@ object Probe {
         return if (process.waitFor() == 0 && time != null) Reading(State.OK, listOf(Metric("latency", "${Math.round(time)} ms"))) else Reading(State.DOWN)
     }
 
-    private fun port(address: String): Reading = Socket().use {
+    fun port(address: String): Reading = Socket().use {
         val start = System.nanoTime()
         it.connect(InetSocketAddress(address.substringBeforeLast(':'), address.substringAfterLast(':').toInt()), 3000)
         Reading(State.OK, listOf(Metric("latency", "${TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)} ms")))
@@ -109,41 +120,61 @@ object Probe {
     private fun get(d: DeviceConfig, path: String, trust: Trust) = request(d, path, trust)
 
     private fun request(d: DeviceConfig, path: String, trust: Trust, cookie: String = "", form: String? = null, done: (HttpURLConnection) -> Unit = {}): String {
-        val c = URL(d.address + path).openConnection() as HttpURLConnection
+        val login = if (d.user.isEmpty()) "" else "Basic " + base64("${d.user}:${d.pass}".toByteArray())
+        val (code, body) = exchange(d.address, path, trust, login, cookie, form, done = done)
+        return when (code) {
+            200, 204 -> body
+            401, 403 -> throw Fail("bad_login")
+            else -> throw Fail("bad_answer")
+        }
+    }
+
+    fun cookies(c: HttpURLConnection) =
+        c.headerFields.entries.filter { it.key.equals("Set-Cookie", true) }.flatMap { it.value }.joinToString("; ") { it.substringBefore(';') }
+
+    /** El equipo no aceptó la conexión, a diferencia de aceptarla y no contestar. */
+    class Unreachable(cause: IOException) : IOException(cause)
+
+    /** Una petición. Con [reuse], la conexión queda abierta para la siguiente. */
+    fun exchange(
+        address: String, path: String, trust: Trust, login: String = "", cookie: String = "", form: String? = null,
+        reuse: Boolean = false, done: (HttpURLConnection) -> Unit = {},
+    ): Pair<Int, String> {
+        val c = URL(address + path).openConnection() as HttpURLConnection
+        var complete = false
         try {
             c.connectTimeout = 4000
-            c.readTimeout = 6000
+            c.readTimeout = if (reuse) 15000 else 6000
             c.instanceFollowRedirects = false // no reenviar la contraseña a otra dirección
             c.useCaches = false
-            if (d.user.isNotEmpty()) c.setRequestProperty("Authorization", "Basic " + base64("${d.user}:${d.pass}".toByteArray()))
+            if (login.isNotEmpty()) c.setRequestProperty("Authorization", login)
             if (c is HttpsURLConnection) {
-                c.sslSocketFactory = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }.socketFactory
+                c.sslSocketFactory = trust.factory
                 val normal = c.hostnameVerifier
                 // Un certificado propio se reconoce por su huella; el nombre no aporta nada.
                 c.hostnameVerifier = javax.net.ssl.HostnameVerifier { host, session -> trust.accepted.isNotEmpty() || normal.verify(host, session) }
             }
-            c.setRequestProperty("Referer", d.address) // qBittorrent lo exige
+            c.setRequestProperty("Referer", address) // qBittorrent lo exige
             if (cookie.isNotEmpty()) c.setRequestProperty("Cookie", cookie)
-            if (form != null) { c.doOutput = true; c.outputStream.use { it.write(form.toByteArray()) } }
+            if (form != null) c.doOutput = true
+            try { c.connect() } catch (e: IOException) { throw Unreachable(e) }
+            if (form != null) c.outputStream.use { it.write(form.toByteArray()) }
             val code = c.responseCode
             done(c)
-            when (code) {
-                204 -> return ""
-                200 -> return c.inputStream.use { input ->
-                    val out = java.io.ByteArrayOutputStream()
-                    val buffer = ByteArray(8192)
-                    while (true) {
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        out.write(buffer, 0, n)
-                        if (out.size() > 4_000_000) throw Fail("bad_answer")
-                    }
-                    out.toString("UTF-8")
+            val body = (if (code < 400) c.inputStream else c.errorStream)?.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(8192)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    out.write(buffer, 0, n)
+                    if (out.size() > 4_000_000) throw Fail("bad_answer")
                 }
-                401, 403 -> throw Fail("bad_login")
-                else -> throw Fail("bad_answer")
-            }
-        } finally { c.disconnect() }
+                out.toString("UTF-8")
+            }.orEmpty()
+            complete = true
+            return code to body
+        } finally { if (!reuse || !complete) c.disconnect() }
     }
 
     fun base64(data: ByteArray): String {
@@ -158,8 +189,10 @@ object Probe {
 
     /** Acepta certificados públicos. Uno propio se acepta la primera vez y después debe ser siempre el mismo. */
     @Suppress("CustomX509TrustManager")
-    private class Trust(private val expected: String) : X509TrustManager {
-        var accepted = ""
+    class Trust(val expected: String) : X509TrustManager {
+        @Volatile var accepted = ""
+            private set
+        val factory: SSLSocketFactory by lazy { SSLContext.getInstance("TLS").apply { init(null, arrayOf(this@Trust), null) }.socketFactory }
         private val system = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
             .apply { init(null as KeyStore?) }.trustManagers.filterIsInstance<X509TrustManager>().first()
 

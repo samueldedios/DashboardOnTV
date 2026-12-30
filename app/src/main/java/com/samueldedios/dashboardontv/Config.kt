@@ -29,13 +29,69 @@ data class Settings(
     val pinned: List<String> = emptyList(),
 )
 
-data class Config(val settings: Settings = Settings(), val devices: List<DeviceConfig> = emptyList()) {
+/** Algo que el Homepage del usuario ya vigila. [type] es el widget que tiene allí. */
+data class Service(
+    val group: String,
+    val name: String,
+    val type: String = "",
+    val index: Int = 0,
+    val site: Boolean = false,
+    val ping: Boolean = false,
+    val container: String = "",
+    val server: String = "",
+    val href: String = "",
+) {
+    val id get() = "hp:$group/$name"
+    /** Widgets de los que mostramos medidas; del resto solo se sabe si responden. */
+    val kind get() = if (type in HomepageClient.ENDPOINTS) type else "service"
+    val readable get() = kind != "service" || site || ping || container.isNotEmpty() || href.isNotEmpty()
+    val place get() = when {
+        !readable -> "none"
+        type in NETWORK || NETWORK_NAME.containsMatchIn(name) -> "network"
+        else -> "devices"
+    }
+
+    private companion object {
+        val NETWORK = setOf("mikrotik", "adguard", "pihole", "opnsense", "pfsense", "unifi", "omada", "openwrt", "technitium", "fritzbox")
+        val NETWORK_NAME = Regex("""\b(internet|wan|router|gateway|switch|wifi|dns)\b""", RegexOption.IGNORE_CASE)
+    }
+}
+
+/** El servidor Homepage que hace las consultas por la TV. */
+data class Homepage(
+    val on: Boolean = false,
+    val address: String = "",
+    val pass: String = "",
+    val every: Int = 60,
+    val cert: String = "",
+    val services: List<Service> = emptyList(),
+    /** Sección elegida por el usuario para cada servicio: network, devices o none. */
+    val places: Map<String, String> = emptyMap(),
+) {
+    fun place(s: Service) = places[s.id] ?: s.place
+
+    val devices get() = services.filter { it.readable && place(it) != "none" }
+        .map { DeviceConfig(it.id, it.name, it.kind, address, every = every, group = place(it)) }
+}
+
+data class Config(
+    val settings: Settings = Settings(),
+    val devices: List<DeviceConfig> = emptyList(),
+    val homepage: Homepage = Homepage(),
+) {
     /** [seal] cifra la contraseña antes de guardarla. */
     fun toJson(seal: (String) -> String): String = JSONObject()
         .put("settings", settingsJson(settings))
         .put("devices", JSONArray(devices.map { d ->
             deviceJson(d).put("pass", if (d.pass.isEmpty()) "" else seal(d.pass)).put("cert", d.cert)
-        })).toString()
+        }))
+        .put("homepage", JSONObject().put("on", homepage.on).put("address", homepage.address).put("every", homepage.every)
+            .put("pass", if (homepage.pass.isEmpty()) "" else seal(homepage.pass)).put("cert", homepage.cert)
+            .put("places", JSONObject(homepage.places as Map<*, *>))
+            .put("services", JSONArray(homepage.services.map { s ->
+                JSONObject().put("group", s.group).put("name", s.name).put("type", s.type).put("index", s.index).put("site", s.site)
+                    .put("ping", s.ping).put("container", s.container).put("server", s.server).put("href", s.href)
+            }))).toString()
 
     companion object {
         val TYPES = setOf("mikrotik", "adguard", "qbittorrent", "ping", "port")
@@ -71,6 +127,19 @@ data class Config(val settings: Settings = Settings(), val devices: List<DeviceC
                         d.getString("user"), d.getString("pass").let { if (it.isEmpty()) "" else open(it) },
                         d.getInt("every"), d.getString("group"), d.getString("cert"))
                 },
+                // Las versiones anteriores a la 0.5 no guardaban esta parte.
+                root.optJSONObject("homepage")?.let { h ->
+                    val services = h.getJSONArray("services")
+                    val places = h.getJSONObject("places")
+                    Homepage(h.getBoolean("on"), h.getString("address"), h.getString("pass").let { if (it.isEmpty()) "" else open(it) },
+                        h.getInt("every"), h.getString("cert"),
+                        List(services.length()) { i ->
+                            val s = services.getJSONObject(i)
+                            Service(s.getString("group"), s.getString("name"), s.getString("type"), s.getInt("index"), s.getBoolean("site"),
+                                s.getBoolean("ping"), s.getString("container"), s.getString("server"), s.getString("href"))
+                        },
+                        places.keys().asSequence().associateWith { places.getString(it) })
+                } ?: Homepage(),
             )
         }
 
@@ -108,14 +177,29 @@ class Store(initial: Config, private val save: (Config) -> Unit) {
 }
 
 /** La parte de la web que lee y cambia la configuración. Nunca devuelve contraseñas. */
-class ConfigApi(private val store: Store, private val monitor: Monitor, private val probe: (DeviceConfig) -> Reading) {
+class ConfigApi(
+    private val store: Store,
+    private val monitor: Monitor,
+    private val client: Source,
+    private val probe: (DeviceConfig) -> Reading,
+) {
+    private fun state(id: String) = monitor.reading(id).let { it.error ?: it.state.name.lowercase() }
+
     fun handle(route: String, form: Map<String, String>): String? {
         when (route) {
             "GET config" -> return JSONObject()
                 .put("settings", Config.settingsJson(store.config.settings))
                 .put("devices", JSONArray(store.config.devices.map { d ->
-                    Config.deviceJson(d).put("hasPass", d.pass.isNotEmpty()).put("state", monitor.reading(d.id).let { it.error ?: it.state.name.lowercase() })
-                })).toString()
+                    Config.deviceJson(d).put("hasPass", d.pass.isNotEmpty()).put("state", state(d.id))
+                }))
+                .put("homepage", store.config.homepage.let { h ->
+                    JSONObject().put("on", h.on).put("address", h.address).put("every", h.every).put("hasPass", h.pass.isNotEmpty())
+                        .put("problem", monitor.problem ?: JSONObject.NULL).put("fallback", monitor.fallback)
+                        .put("services", JSONArray(h.services.map { s ->
+                            JSONObject().put("id", s.id).put("group", s.group).put("name", s.name).put("readable", s.readable)
+                                .put("place", h.place(s)).put("state", state(s.id))
+                        }))
+                }).toString()
             "POST settings" -> store.update { c ->
                 val s = c.settings
                 fun pick(name: String, now: String) = Config.option(name, form[name] ?: now, now)
@@ -125,6 +209,28 @@ class ConfigApi(private val store: Store, private val monitor: Monitor, private 
                     background = pick("background", s.background), theme = pick("theme", s.theme),
                     hidden = form["hidden"]?.split(",")?.filter { it in Config.SECTIONS }?.toSet() ?: s.hidden,
                 ))
+            }
+            "POST homepage" -> {
+                val old = store.config.homepage
+                val address = Config.address("homepage", form["address"].orEmpty())
+                val same = address == old.address
+                val wanted = Homepage(true, address, form["pass"].orEmpty().ifEmpty { if (same) old.pass else "" },
+                    (form["every"]?.toIntOrNull() ?: 60).coerceIn(15, 3600), if (same && form["resetCert"] != "true") old.cert else "",
+                    places = if (same) old.places else emptyMap())
+                // Solo se guarda si Homepage respondió con su lista.
+                val (services, cert) = client.services(wanted)
+                store.update { c -> c.copy(settings = c.settings.copy(demo = false), homepage = wanted.copy(services = services, cert = cert)) }
+                monitor.refreshAll()
+            }
+            "POST homepage/source" -> store.update { c ->
+                val on = form["on"] == "true" && c.homepage.address.isNotEmpty()
+                c.copy(homepage = c.homepage.copy(on = on), settings = if (on) c.settings.copy(demo = false) else c.settings)
+            }
+            "POST homepage/place" -> store.update { c ->
+                val id = form["id"].orEmpty()
+                val place = form["place"].orEmpty()
+                if (c.homepage.services.none { it.id == id } || place != "none" && place !in Config.GROUPS) c
+                else c.copy(homepage = c.homepage.copy(places = c.homepage.places + (id to place)))
             }
             "POST pin" -> store.update { c ->
                 val id = form["id"].orEmpty()

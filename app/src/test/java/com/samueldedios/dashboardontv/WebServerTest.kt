@@ -71,7 +71,7 @@ class TranslationTest {
     @Test fun laWebTraduceTodosLosErrores() {
         val sources = java.io.File("src/main/java").walk().filter { it.extension == "kt" }.joinToString("\n") { it.readText() }
         val codes = Regex("""Fail\("(\w+)"\)|error\(\d+, "(\w+)"\)""").findAll(sources).map { it.groupValues[1] + it.groupValues[2] }.toSet() -
-            setOf("not_found", "unknown_key") // solo aparecen si alguien llama la API a mano
+            setOf("not_found", "unknown_key", "down") // los dos primeros solo aparecen al llamar la API a mano; "down" es interno
         val page = java.io.File("src/main/assets/index.html").readText()
         assertTrue(codes.size > 8)
         codes.forEach { assertEquals(it, 3, Regex("\\b$it:'").findAll(page).count()) }

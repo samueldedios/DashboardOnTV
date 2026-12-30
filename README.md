@@ -2,9 +2,9 @@
 
 Launcher minimalista para televisores TCL, Google TV, Android TV y TV box (Android 6 o posterior).
 
-Demo 0.4, en español, inglés y portugués. La pantalla de inicio reúne las entradas HDMI que el equipo expone, las apps instaladas y el estado de la red y los equipos. Desde el celular o la PC se configura todo y se usa un control remoto web con PIN.
+Demo 0.5, en español, inglés y portugués. La pantalla de inicio reúne las entradas HDMI que el equipo expone, las apps instaladas y el estado de la red y los equipos. Desde el celular o la PC se configura todo y se usa un control remoto web con PIN.
 
-La primera vez muestra **datos de ejemplo**, con un aviso en pantalla. Se apagan al agregar el primer equipo real.
+La primera vez muestra **datos de ejemplo**, con un aviso en pantalla. Se apagan al conectar Homepage o al agregar el primer equipo real.
 
 ## Instalar por ADB
 
@@ -14,7 +14,7 @@ Activa la depuración en la TV (Ajustes, opciones para desarrolladores) y conect
 
 ```shell
 adb connect IP_DE_LA_TV:5555
-adb install -r dashboardontv-0.4.apk
+adb install -r dashboardontv-0.5.apk
 ```
 
 Anota el launcher actual antes de cambiarlo. Lo necesitarás para volver atrás:
@@ -55,7 +55,22 @@ adb uninstall com.samueldedios.dashboardontv
 
 ## Configurar el panel
 
-Abre en el navegador la dirección que muestra la TV, ingresa el PIN y entra a **Configurar**. Cada equipo se puede probar antes de guardarlo.
+Abre en el navegador la dirección que muestra la TV, ingresa el PIN y entra a **Configurar**. Hay dos orígenes de datos.
+
+### Desde Homepage (recomendado)
+
+Si ya usas [Homepage](https://gethomepage.dev/), escribe su dirección, por ejemplo `http://192.168.88.10:3000`. Homepage consulta los equipos y guarda sus claves; la TV solo le pide el resultado cada minuto, y solo mientras el panel está en pantalla.
+
+- Si Homepage rechaza la dirección, agrégala a su variable `HOMEPAGE_ALLOWED_HOSTS` (por ejemplo `192.168.88.10:3000`) y reinícialo.
+- Si tiene inicio de sesión con contraseña, escríbela al conectar. El acceso con OIDC no es compatible.
+- De MikroTik, AdGuard Home y qBittorrent se muestran las medidas. Del resto, si están en línea, según el `siteMonitor`, `ping` o contenedor configurado en Homepage. Si solo tiene un enlace, la TV comprueba su puerto.
+- Cada servicio se puede pasar a otra sección u ocultar.
+
+Probado con Homepage 1.4.6 y 2.11.0.
+
+### Consulta directa
+
+La TV se conecta a cada equipo de la lista. Si también usas Homepage, estos equipos quedan de respaldo y solo se consultan cuando Homepage no responde. Cada uno se puede probar antes de guardarlo.
 
 | Tipo | Qué muestra | Dirección |
 | --- | --- | --- |
@@ -87,6 +102,8 @@ Requiere JDK 17 o posterior y el SDK de Android 35.
 ```
 
 Con `CAPTURAS=carpeta`, las pruebas guardan imágenes de las pantallas de la TV.
+
+Con `HOMEPAGE_REAL=http://servidor:3000` (y `HOMEPAGE_CLAVE`, si tiene contraseña) también se prueba contra un Homepage real.
 
 La prueba de vínculo necesita el televisor simulado:
 

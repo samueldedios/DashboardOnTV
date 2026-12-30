@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package com.samueldedios.dashboardontv
 
-import java.net.InetAddress
-import java.net.ServerSocket
-import kotlin.concurrent.thread
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,33 +10,23 @@ import org.junit.Test
 
 class PanelTest {
     private var saved = ""
+    private val client = HomepageClient()
     private val store = Store(Config()) { saved = it.toJson { p -> p.reversed() } }
-    private val api = ConfigApi(store, Monitor(store, Probe::run), Probe::run)
-    private val http = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1")).also { server ->
-        thread(isDaemon = true) { while (true) { val c = try { server.accept() } catch (e: Exception) { break }; runCatching { c.use(::answer) } } }
-    }
-
+    private val api = ConfigApi(store, Monitor(store, client, Probe::run), client, Probe::run)
     /** Imita las respuestas de los equipos. */
-    private fun answer(client: java.net.Socket) {
-        val lines = generateSequence(client.getInputStream().bufferedReader()::readLine).takeWhile { it.isNotEmpty() }.toList()
-        if (lines.isEmpty()) return
-        fun header(name: String) = lines.find { it.startsWith("$name: ", true) }?.substringAfter(": ")
-        val (code, body, extra) = when (lines[0].split(" ")[1].substringBefore("?")) {
-            "/rest/system/resource" -> if (header("Authorization") != "Basic YTpow7Fv") Triple(401, "{}", "") else
+    private val http = FakeHttp { r ->
+        when (r.path.substringBefore("?")) {
+            "/rest/system/resource" -> if (r.header("Authorization") != "Basic YTpow7Fv") Triple(401, "{}", "") else
                 Triple(200, """{"cpu-load":"8","free-memory":"900","total-memory":"1000","uptime":"1w2d3h4m5s"}""", "")
             "/rest/ip/dhcp-server/lease" -> Triple(200, """[{"address":"1"},{"address":"2"}]""", "")
             "/control/stats" -> Triple(200, """{"num_dns_queries":1234567,"num_blocked_filtering":89,"avg_processing_time":0.028344}""", "")
             "/api/v2/auth/login" -> Triple(200, "Ok.", "Set-Cookie: SID=abc; HttpOnly\r\n")
-            "/api/v2/torrents/info" -> if (header("Cookie") != "SID=abc") Triple(403, "", "") else Triple(200, """[{"dlspeed":2500000,"upspeed":40000}]""", "")
+            "/api/v2/torrents/info" -> if (r.header("Cookie") != "SID=abc") Triple(403, "", "") else Triple(200, """[{"dlspeed":2500000,"upspeed":40000}]""", "")
             "/mudado/rest/system/resource" -> Triple(302, "", "Location: /rest/system/resource\r\n")
             else -> Triple(200, "<html>", "")
         }
-        client.getOutputStream().write("HTTP/1.1 $code X\r\nContent-Length: ${body.length}\r\n${extra}Connection: close\r\n\r\n$body".toByteArray())
-        client.shutdownOutput()
-        client.getInputStream().readBytes()
     }
-
-    private val base = "http://127.0.0.1:${http.localPort}"
+    private val base = "http://127.0.0.1:${http.port}"
 
     @After fun stop() = http.close()
 
@@ -61,7 +48,7 @@ class PanelTest {
     }
 
     @Test fun pruebaPuertosYEquiposApagados() {
-        assertEquals(State.OK, Probe.run(device("port", "127.0.0.1:${http.localPort}")).state)
+        assertEquals(State.OK, Probe.run(device("port", "127.0.0.1:${http.port}")).state)
         assertEquals(State.DOWN, Probe.run(device("port", "127.0.0.1:1")).state)
         assertEquals(State.DOWN, Probe.run(device("adguard", "http://127.0.0.1:1")).state)
     }
@@ -101,15 +88,15 @@ class PanelTest {
 
     @Test fun elMonitorActualizaYSeDetiene() {
         var count = 0
-        val monitor = Monitor(store) { count++; Reading(State.OK) }
+        val monitor = Monitor(store, client) { count++; Reading(State.OK) }
         api.handle("POST device", mapOf("type" to "ping", "name" to "A", "address" to "1.1.1.1"))
         val id = store.config.devices.single().id
         monitor.start(); Thread.sleep(300)
         assertEquals(State.OK, monitor.reading(id).state)
         assertEquals(1, count)
-        monitor.refresh(id); Thread.sleep(700)
+        monitor.refresh(id); Thread.sleep(1500)
         assertTrue(count == 2)
-        monitor.stop(); monitor.refresh(id); Thread.sleep(700)
+        monitor.stop(); monitor.refresh(id); Thread.sleep(1500)
         assertEquals(2, count)
     }
 }

@@ -60,7 +60,8 @@ class MainActivity : Activity() {
         override fun run() {
             refreshHeader()
             if (demo()) refreshCards()
-            main.postDelayed(this, 3000)
+            // El reloj avanza solo; lo demás cambia poco y no merece despertar a la TV.
+            main.postDelayed(this, if (demo() || page == Page.SETUP || ControlService.port == 0) 3000 else 30_000)
         }
     }
 
@@ -78,6 +79,7 @@ class MainActivity : Activity() {
         runCatching { if (Build.VERSION.SDK_INT >= 26) startForegroundService(service) else startService(service) }
         panel.store.changed = { main.post(::render) }
         panel.monitor.changed = { main.post(::refreshCards) }
+        panel.monitor.listChanged = { main.post(::render) }
         panel.monitor.start()
         render()
         load()
@@ -89,6 +91,7 @@ class MainActivity : Activity() {
         panel.monitor.stop()
         panel.store.changed = {}
         panel.monitor.changed = {}
+        panel.monitor.listChanged = {}
         main.removeCallbacksAndMessages(null)
         super.onPause()
     }
@@ -154,7 +157,7 @@ class MainActivity : Activity() {
         val content = column().apply { setPadding(dp(40), dp(24), dp(40), dp(24)) }
         content.addView(header())
         content.addView(launchRow("inputs" !in hidden, "apps" !in hidden))
-        val devices = if (demo()) Demo.devices else panel.store.config.devices
+        val devices = if (demo()) Demo.devices else panel.monitor.devices()
         val network = devices.filter { it.group == "network" }
         val others = devices.filter { it.group == "devices" }
         val columns = line()
@@ -177,7 +180,13 @@ class MainActivity : Activity() {
             style(12f, look.dim, look.regular)
             setPadding(dp(12), 0, 0, 0)
         })
-        if (demo()) addView(text(12f, look.warn, getString(R.string.demo_data), look.bold).apply {
+        val notice = when {
+            demo() -> R.string.demo_data
+            panel.monitor.fallback -> R.string.homepage_fallback
+            panel.store.config.homepage.on && panel.monitor.problem != null -> R.string.homepage_problem
+            else -> 0
+        }
+        if (notice != 0) addView(text(12f, look.warn, getString(notice), look.bold).apply {
             background = shape(0, look.warn, 1)
             setPadding(dp(10), dp(4), dp(10), dp(4))
         }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
@@ -365,6 +374,7 @@ class MainActivity : Activity() {
         r.state == State.DOWN -> R.string.state_down
         r.state == State.WAITING -> R.string.state_waiting
         r.error == "bad_login" -> R.string.error_bad_login
+        r.error in HomepageClient.OWN_ERRORS || r.error == "not_homepage" -> R.string.state_no_data
         r.error == "cert_changed" -> R.string.error_cert_changed
         else -> R.string.error_other
     })
@@ -378,7 +388,7 @@ class MainActivity : Activity() {
 
     private fun typeName(type: String) = when (type) {
         "mikrotik" -> R.string.type_mikrotik; "adguard" -> R.string.type_adguard; "qbittorrent" -> R.string.type_qbittorrent
-        "ping" -> R.string.type_ping; else -> R.string.type_port
+        "ping" -> R.string.type_ping; "service" -> R.string.type_service; else -> R.string.type_port
     }
 
     /** Los equipos vigilados por puerto se distinguen por su nombre. */

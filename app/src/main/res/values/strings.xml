@@ -54,4 +54,8 @@
     <string name="metric_download">Download</string>
     <string name="metric_upload">Upload</string>
     <string name="type_qbittorrent">Downloads</string>
+    <string name="homepage_fallback">Homepage is down: asking devices directly</string>
+    <string name="homepage_problem">Homepage is not sending data</string>
+    <string name="state_no_data">No data</string>
+    <string name="type_service">Service</string>
 </resources>

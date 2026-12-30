@@ -53,4 +53,8 @@
     <string name="metric_download">Download</string>
     <string name="metric_upload">Upload</string>
     <string name="type_qbittorrent">Downloads</string>
+    <string name="homepage_fallback">Homepage não responde: consulta direta</string>
+    <string name="homepage_problem">Homepage não envia dados</string>
+    <string name="state_no_data">Sem dados</string>
+    <string name="type_service">Serviço</string>
 </resources>
