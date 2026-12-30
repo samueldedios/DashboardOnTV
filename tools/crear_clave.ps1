@@ -22,6 +22,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $OutputEncoding = New-Object System.Text.ASCIIEncoding
+# PowerShell 5.1 antepone una marca invisible (BOM) a lo que envía a otro programa; así no lo hace.
+try { [Console]::InputEncoding = New-Object System.Text.UTF8Encoding $false } catch { Write-Verbose 'Sin consola.' }
 $entorno = 'publicar'
 
 function Invoke-Gh {

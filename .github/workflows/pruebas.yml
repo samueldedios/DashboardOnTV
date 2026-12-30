@@ -134,11 +134,12 @@ jobs:
             echo "::warning::Faltan los secretos de la firma en el entorno publicar: no se publica la versión."
             exit 0
           fi
-          export FIRMA_CLAVE="${FIRMA_CLAVE//[$'\r\n']/}"
+          # Solo letras y números: descarta saltos de línea o marcas que agregue la consola al cargarla.
+          FIRMA_CLAVE=$(printf %s "$FIRMA_CLAVE" | LC_ALL=C tr -dc 'A-Za-z0-9')
           tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
           clave="$RUNNER_TEMP/firma.p12"
           trap 'rm -f "$clave"' EXIT
-          (umask 077; printf %s "$FIRMA_KEYSTORE" | tr -d '\r\n' | base64 -d > "$clave")
+          (umask 077; printf %s "$FIRMA_KEYSTORE" | LC_ALL=C tr -dc 'A-Za-z0-9+/=' | base64 -d > "$clave")
           "$tools/apksigner" sign --ks "$clave" --ks-type PKCS12 --ks-pass env:FIRMA_CLAVE --out firmado.apk app-release-unsigned.apk
           "$tools/apksigner" verify --print-certs firmado.apk
           version=$("$tools/aapt2" dump badging firmado.apk | sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p")
