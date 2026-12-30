@@ -35,15 +35,20 @@ class Access(private val memory: Memory) {
         return add("")
     }
 
+    /** Comprueba la contraseña. Desde la propia TV no hace falta el usuario. */
+    @Synchronized fun verify(user: String?, password: String) {
+        adminTries.check()
+        val (salt, hash, name) = memory.admin.split(":", limit = 3)
+        val right = MessageDigest.isEqual(hash(password, salt).toByteArray(), hash.toByteArray())
+        if (!right || (user != null && !name.equals(user.trim(), ignoreCase = true))) { adminTries.fail(); throw Fail("wrong_password") }
+        adminTries.clear()
+    }
+
     /** Convierte un acceso de control en uno de administrador. Si aún no hay administrador, lo crea con estos datos. */
     @Synchronized fun promote(token: String, user: String, password: String): String {
         if (!configured) change(user, password)
         else {
-            adminTries.check()
-            val (salt, hash, name) = memory.admin.split(":", limit = 3)
-            val right = MessageDigest.isEqual(hash(password, salt).toByteArray(), hash.toByteArray())
-            if (!right || !name.equals(user.trim(), ignoreCase = true)) { adminTries.fail(); throw Fail("wrong_password") }
-            adminTries.clear()
+            verify(user, password)
         }
         tokens -= token
         return add(ADMIN)

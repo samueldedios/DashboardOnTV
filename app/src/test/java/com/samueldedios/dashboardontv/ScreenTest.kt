@@ -82,7 +82,12 @@ class ScreenTest {
         root.findViewWithTag<View>("all").performClick(); settle(); shot(activity, "apps")
         root.findViewWithTag<View>("first").performClick(); settle()
         root.findViewWithTag<View>("setup").performClick(); settle(); shot(activity, "celular")
-        root.findViewWithTag<View>("diagnostics").performClick(); settle(); shot(activity, "diagnostico")
+        root.findViewWithTag<View>("diagnostics").performClick(); settle()
+        fun unlock(value: String) { root.findViewWithTag<android.widget.EditText>("unlock").setText(value); root.findViewWithTag<View>("next").performClick(); settle(); settle() }
+        unlock("otra"); shot(activity, "bloqueo")
+        assertEquals("sin la contraseña no se llega al asistente", null, root.findViewWithTag<View?>("again"))
+        unlock("clave-larga"); shot(activity, "diagnostico")
+        assertNotNull(root.findViewWithTag<View>("again"))
     }
 
     private fun asistente(activity: MainActivity) {

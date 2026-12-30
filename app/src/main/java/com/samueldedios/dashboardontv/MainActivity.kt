@@ -52,7 +52,7 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
-    private enum class Page { WELCOME, HOME, APPS, PHONE, SETUP }
+    private enum class Page { WELCOME, HOME, APPS, PHONE, LOCK, SETUP }
 
     private val panel by lazy { Panel.get(this) }
     private val main = Handler(Looper.getMainLooper())
@@ -65,6 +65,8 @@ class MainActivity : Activity() {
     private var kind = "ha"
     private var problem = ""
     private var busy = false
+    /** Equipos en el orden en que están dibujados. */
+    private var order = emptyList<String>()
     private var apps: List<AppEntry> = emptyList()
     private var inputs: List<InputEntry> = emptyList()
     private var loaded = false
@@ -118,6 +120,7 @@ class MainActivity : Activity() {
         panel.monitor.changed = {}
         panel.monitor.listChanged = {}
         main.removeCallbacksAndMessages(null)
+        if (busy) { busy = false; problem = "" } // la respuesta pendiente se acaba de descartar
         super.onPause()
     }
 
@@ -150,6 +153,8 @@ class MainActivity : Activity() {
         if (page == next) return
         page = next
         moved = false
+        problem = ""
+        typed -= "unlock"
         render()
         root.getChildAt(0)?.apply { alpha = 0f; animate().alpha(1f).setDuration(180).start() }
     }
@@ -164,10 +169,10 @@ class MainActivity : Activity() {
         notice = null; memory = null; storage = null; address = null; diagnostics = null; code = null; coded = ""
         root.background = look.background()
         root.removeAllViews()
-        root.addView(when (page) { Page.WELCOME -> welcome(); Page.HOME -> home(); Page.APPS -> allApps(); Page.PHONE -> phone(); Page.SETUP -> setup() }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        root.addView(when (page) { Page.WELCOME -> welcome(); Page.HOME -> home(); Page.APPS -> allApps(); Page.PHONE -> phone(); Page.LOCK -> lock(); Page.SETUP -> setup() }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         refreshHeader()
         refreshCards()
-        val first = listOfNotNull(focus, apps.firstOrNull()?.id.takeIf { page == Page.APPS }, "address:$kind", "user", NEXT, FIRST, shortcuts().firstOrNull()?.id, "settings", "setup")
+        val first = listOfNotNull(focus, apps.firstOrNull()?.id.takeIf { page == Page.APPS }, "address:$kind", "user", "unlock", NEXT, FIRST, shortcuts().firstOrNull()?.id, "settings", "setup")
         (first.firstNotNullOfOrNull { root.findViewWithTag<View?>(it) } ?: root).requestFocus()
     }
 
@@ -182,7 +187,8 @@ class MainActivity : Activity() {
         val content = column().apply { setPadding(dp(40), dp(24), dp(40), dp(24)) }
         content.addView(header())
         content.addView(launchRow("inputs" !in hidden, "apps" !in hidden))
-        val devices = if (demo()) Demo.devices else panel.monitor.devices()
+        val devices = sorted(if (demo()) Demo.devices else panel.monitor.devices())
+        order = devices.map { it.id }
         val network = devices.filter { it.group == "network" }
         val others = devices.filter { it.group == "devices" }
         val columns = line()
@@ -272,9 +278,9 @@ class MainActivity : Activity() {
         devices.forEachIndexed { i, d -> addView(row(d), height(41, 5, i)) }
     }
 
-    /** Alto fijo por fila; con texto grande crece y el panel se desplaza. */
+    /** Alto fijo por fila; crece poco con el texto grande para que las seis filas entren en la pantalla. */
     private fun height(size: Int, gap: Int, index: Int) =
-        LinearLayout.LayoutParams(MATCH_PARENT, dp((size * maxOf(1f, look.scale)).toInt())).apply { if (index > 0) topMargin = dp(gap) }
+        LinearLayout.LayoutParams(MATCH_PARENT, dp((size * look.scale.coerceIn(1f, 1.2f)).toInt())).apply { if (index > 0) topMargin = dp(gap) }
 
     private fun card(d: DeviceConfig): View = column().apply {
         setPadding(dp(13), dp(9), dp(13), dp(9))
@@ -369,7 +375,7 @@ class MainActivity : Activity() {
                 }
                 address = text(15f, look.ink, "", look.bold).also { it.maxLines = 3; it.setLineSpacing(0f, 1.35f); addView(it) }
                 addView(text(12.5f, look.dim, getString(R.string.phone_family)).apply { maxLines = 4; setPadding(0, dp(14), 0, dp(18)) })
-                addView(iconTile(R.drawable.ic_gear, getString(R.string.diagnostics_open), "diagnostics") { go(Page.SETUP) }, LinearLayout.LayoutParams(dp(260), dp(48)))
+                addView(iconTile(R.drawable.ic_gear, getString(R.string.diagnostics_open), "diagnostics") { go(if (panel.access.configured) Page.LOCK else Page.SETUP) }, LinearLayout.LayoutParams(dp(260), dp(48)))
         }
     }
 
@@ -382,12 +388,13 @@ class MainActivity : Activity() {
 
     // --- Asistente inicial ---
 
-    private class Permission(val name: Int, val help: Int, val done: Boolean, val ask: () -> Unit)
+    private class Permission(val name: Int, val help: Int, val done: Boolean, val required: Boolean = false, val ask: () -> Unit)
 
     /** Lo que se puede conceder desde la propia TV. Lo que el fabricante bloquee queda para ADB. */
     private fun permissions() = listOfNotNull(
+        // En varios Google TV, el botón Inicio abre el launcher de Google aunque el nuestro esté definido como inicio.
+        Permission(R.string.enable_home_key, R.string.home_key_help, HomeKeyService.running, required = true) { open(ACTION_ACCESSIBILITY_SETTINGS) },
         Permission(R.string.set_home, R.string.set_home_help, Device.homePackage(this) == packageName) { askHome() },
-        Permission(R.string.enable_home_key, R.string.home_key_help, HomeKeyService.running) { open(ACTION_ACCESSIBILITY_SETTINGS) },
         Permission(R.string.stay_awake, R.string.stay_awake_help, getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)) { askAwake() },
         if (Build.VERSION.SDK_INT < 26) null
         else Permission(R.string.install_updates, R.string.install_updates_help, Updater.get(this).trusted()) {
@@ -446,7 +453,7 @@ class MainActivity : Activity() {
                     addView(text(14f, look.ink, getString(p.name), look.bold))
                     addView(text(11.5f, look.dim, getString(p.help)).apply { maxLines = 2 })
                 }, weighted(1f))
-                addView(text(12.5f, if (p.done) look.ok else look.warn, getString(if (p.done) R.string.granted else R.string.grant), look.bold).apply { setPadding(dp(14), 0, 0, 0) })
+                addView(text(12.5f, if (p.done) look.ok else look.warn, getString(if (p.done) R.string.granted else if (p.required) R.string.required else R.string.grant), look.bold).apply { setPadding(dp(14), 0, 0, 0) })
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
         }
         buttons(R.string.next to { turn(1) })
@@ -474,8 +481,12 @@ class MainActivity : Activity() {
         }
         paragraph(getString(R.string.welcome_user_help))
         field("user", getString(R.string.user), "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
-        field("password", getString(R.string.password), getString(R.string.password_hint), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
-        field("again", getString(R.string.password_again), "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        // Una al lado de la otra: apiladas, la segunda queda fuera de la pantalla en algunas TV.
+        addView(line().apply {
+            fun half(add: LinearLayout.() -> Unit) = addView(column().apply(add), weighted(1f).apply { marginEnd = dp(12) })
+            half { field("password", getString(R.string.password), getString(R.string.password_hint), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD) }
+            half { field("again", getString(R.string.password_again), "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD) }
+        })
         problemLine()
         buttons(R.string.create to {
             if (typed["password"] != typed["again"]) { problem = getString(R.string.error_passwords); render() }
@@ -492,7 +503,7 @@ class MainActivity : Activity() {
     }
 
     /** Hace algo lento fuera de la pantalla y avanza al paso que devuelva, o muestra por qué falló. */
-    private fun work(run: () -> Int) {
+    private fun work(done: (Int) -> Unit = ::turn, run: () -> Int) {
         if (busy) return
         busy = true
         problem = getString(R.string.working)
@@ -501,7 +512,7 @@ class MainActivity : Activity() {
             val (next, error) = try { run() to "" } catch (e: Exception) { step to failText((e as? Fail)?.code) }
             main.post {
                 busy = false
-                if (error.isEmpty()) turn(next) else { problem = error; render() }
+                if (error.isEmpty()) done(next) else { problem = error; render() }
             }
         }
     }
@@ -512,6 +523,8 @@ class MainActivity : Activity() {
         "not_ha", "not_homepage" -> R.string.error_not_server
         "need_user" -> R.string.error_user
         "short_password" -> R.string.error_password
+        "wrong_password" -> R.string.error_wrong_password
+        "locked" -> R.string.error_locked
         else -> R.string.error_other
     })
 
@@ -552,7 +565,15 @@ class MainActivity : Activity() {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             })
-        }, LinearLayout.LayoutParams(dp(460), dp(44)).apply { bottomMargin = dp(12) })
+        }, LinearLayout.LayoutParams(dp(400), dp(44)).apply { bottomMargin = dp(12) })
+    }
+
+    /** Los permisos y el asistente son solo para el administrador; el QR y el control siguen a la vista de todos. */
+    private fun lock() = page(R.string.lock_title) {
+        paragraph(getString(R.string.lock_help, panel.access.user))
+        field("unlock", getString(R.string.password), "", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        problemLine()
+        buttons(R.string.enter to { work({ if (page == Page.LOCK) go(Page.SETUP) }) { panel.access.verify(null, typed["unlock"].orEmpty()); step } })
     }
 
     private fun setup() = page(R.string.diagnostics) {
@@ -585,9 +606,14 @@ class MainActivity : Activity() {
 
     // --- Datos en pantalla ---
 
+    private fun reading(id: String) = if (demo()) Demo.reading(id, SystemClock.elapsedRealtime() / 1000) else panel.monitor.reading(id)
+
+    /** Los que fallan van primero; el resto conserva el orden elegido en la web. */
+    private fun sorted(devices: List<DeviceConfig>) = devices.sortedBy { if (reading(it.id).state in listOf(State.DOWN, State.ERROR)) 0 else 1 }
+
     private fun refreshCards() {
-        val seconds = SystemClock.elapsedRealtime() / 1000
-        val readings = cards.mapValues { (id, _) -> if (demo()) Demo.reading(id, seconds) else panel.monitor.reading(id) }
+        if (page == Page.HOME && order != sorted(if (demo()) Demo.devices else panel.monitor.devices()).map { it.id }) return render()
+        val readings = cards.mapValues { (id, _) -> reading(id) }
         cards.forEach { (id, show) -> show(readings.getValue(id)) }
         refreshNotice(readings.values.count { it.state == State.DOWN })
     }
@@ -717,8 +743,8 @@ class MainActivity : Activity() {
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode != KeyEvent.KEYCODE_BACK) return super.onKeyUp(keyCode, event)
         when (page) {
-            Page.WELCOME -> if (step > 0) turn(step - 1)
-            Page.SETUP -> go(Page.PHONE)
+            Page.WELCOME -> if (step > 0) turn(step - 1) else if (panel.store.config.settings.welcomed) go(Page.HOME)
+            Page.LOCK, Page.SETUP -> go(Page.PHONE)
             else -> go(Page.HOME)
         }
         return true
@@ -769,7 +795,7 @@ class MainActivity : Activity() {
     }
 
     private fun focusable() = StateListDrawable().apply {
-        addState(intArrayOf(android.R.attr.state_focused), shape(look.card, look.ink, 2))
+        addState(intArrayOf(android.R.attr.state_focused), shape(look.focus, look.ink, 3))
         addState(intArrayOf(), shape(look.card, 0, 0))
     }
 
